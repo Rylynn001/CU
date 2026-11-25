@@ -30,7 +30,7 @@ const entries = computed(() => {
   return events.flatMap<{ key: string; event: Exclude<WorkflowTrace, { type: 'tool_result' }>; result: Extract<WorkflowTrace, { type: 'tool_result' }> | undefined }>((event, index) => {
     if (event.type === 'tool_result') return []
     if (event.type === 'skill_call') return [{ key: `skill-${index}`, event, result: undefined }]
-    if (event.type === 'model_request') return [{ key: `model-${index}`, event, result: undefined }]
+    if (event.type === 'model_request' || event.type === 'model_response') return [{ key: `model-${index}`, event, result: undefined }]
     const result = events.find(candidate => candidate.type === 'tool_result'
       && candidate.round === event.round && candidate.call_id === event.call_id)
     return [{ key: `tool-${index}`, event, result: result?.type === 'tool_result' ? result : undefined }]
@@ -80,6 +80,14 @@ function toolState(entry: typeof entries.value[number]) {
         <div v-else-if="entry.event.type === 'model_request'" class="trace-step model-step">
           <Brain :size="14" />
           <div><span>模型思考 · 第 {{ entry.event.round }} 轮</span><small>{{ entry.event.model }}</small></div>
+        </div>
+        <div v-else-if="entry.event.type === 'model_response'" class="trace-step model-step">
+          <CircleAlert v-if="entry.event.status === 'empty' || entry.event.status === 'error'" :size="14" class="trace-error" />
+          <Check v-else :size="14" />
+          <div>
+            <span>{{ entry.event.status === 'received' ? '模型已返回' : entry.event.status === 'empty' ? '模型返回为空' : '模型请求失败' }}</span>
+            <small>{{ entry.event.model }} · {{ entry.event.elapsed_ms }} ms<span v-if="entry.event.finish_reason"> · 结束原因 {{ entry.event.finish_reason }}</span><span v-if="entry.event.reasoning_content_chars"> · 分析内容 {{ entry.event.reasoning_content_chars }} 字符</span></small>
+          </div>
         </div>
         <Tool v-else class="trace-tool">
           <ToolHeader type="dynamic-tool" :tool-name="entry.event.name" :title="toolNames[entry.event.name] || entry.event.name" :state="toolState(entry)" />

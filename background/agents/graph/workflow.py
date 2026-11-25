@@ -77,7 +77,10 @@ def create_conversation_workflow(
     async def _direct_execute(state):
         if state.get("intent") == "chat":
             await report_model_request(state)
-        return await direct_execute_node(state, llm_client=llm_client, model_name=model_name, on_usage=report_model_usage)
+        return await direct_execute_node(
+            state, llm_client=llm_client, model_name=model_name,
+            on_usage=report_model_usage, on_event=on_event, model_round=model_round,
+        )
 
     async def _execute_tool(state):
         tool_name = state.get("current_tool")
@@ -236,7 +239,7 @@ def create_conversation_workflow(
         }
     )
 
-    # 7. direct_execute 的条件路由：对话完成→check_done，生成→execute_tool
+    # 7. 普通回复已完成时进入结束检查；生成参数已准备好时交给工具处理。
     def route_after_direct_execute(state):
         if state.get("is_complete"):
             return "check_done"
@@ -256,6 +259,7 @@ def create_conversation_workflow(
     )
 
     # 9. 工具执行 → 完成检查
+    # 工具返回 selection_required 时，本轮聊天结束，用户确认后会发起新的请求。
     workflow.add_edge("execute_tool", "check_done")
 
     # 10. 完成检查 → END 或循环回 intent

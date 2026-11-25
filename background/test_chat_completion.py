@@ -10,6 +10,51 @@ from agents.graph.nodes.tool_node import direct_execute_node
 
 
 class ChatCompletionTest(unittest.IsolatedAsyncioTestCase):
+    async def test_chat_keeps_a_question_as_a_valid_reply(self):
+        class QuestionCompletions:
+            async def create(self, **kwargs):
+                return type('Response', (), {
+                    'choices': [type('Choice', (), {
+                        'finish_reason': 'stop',
+                        'message': type('Message', (), {'content': '请上传参考图片。'})(),
+                    })()],
+                    'usage': None,
+                })()
+
+        result = await direct_execute_node(
+            {'intent': 'chat', 'messages': []},
+            llm_client=type('Client', (), {'chat': type('Chat', (), {'completions': QuestionCompletions()})()})(),
+            model_name='question-model',
+        )
+
+        self.assertEqual(result, {'tool_result': {'reply': '请上传参考图片。'}, 'is_complete': True})
+
+    async def test_empty_reply_logs_provider_diagnostics(self):
+        class EmptyCompletions:
+            async def create(self, **kwargs):
+                return type('Response', (), {
+                    'choices': [type('Choice', (), {
+                        'finish_reason': 'length',
+                        'message': type('Message', (), {
+                            'content': None,
+                            'refusal': None,
+                            'tool_calls': [],
+                            'reasoning_content': 'hidden reasoning',
+                        })(),
+                    })()],
+                    'usage': type('Usage', (), {'completion_tokens': 1024})(),
+                })()
+
+        client = type('Client', (), {'chat': type('Chat', (), {'completions': EmptyCompletions()})()})()
+        with self.assertLogs('agents.graph.nodes.tool_node', level='ERROR') as logs:
+            result = await direct_execute_node(
+                {'intent': 'chat', 'messages': []}, llm_client=client, model_name='empty-model'
+            )
+
+        self.assertEqual(result['tool_result']['error'], '模型输出达到上限，未返回可见文字，请提高输出上限或更换模型')
+        self.assertIn('finish_reason', '\n'.join(logs.output))
+        self.assertIn('reasoning_content_chars', '\n'.join(logs.output))
+
     async def test_chat_works_with_restricted_model_parameters(self):
         requests = []
 

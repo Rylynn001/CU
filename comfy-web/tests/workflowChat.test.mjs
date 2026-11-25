@@ -800,6 +800,13 @@ test('技能状态通过流式接口到达界面，并与模型步骤分开展�
   assert.equal(executionTrace([model]).skillEvent.value, undefined)
 })
 
+test('模型返回状态会进入执行轨迹', () => {
+  const model = { type: 'model_request', round: 2, model: 'selected-model', message_count: 3, tools: [] }
+  const result = { type: 'model_response', round: 2, model: 'selected-model', status: 'empty', elapsed_ms: 1200, choice_count: 1, finish_reason: 'length' }
+  const trace = executionTrace([model, result])
+  assert.deepEqual(trace.entries.value.map(entry => entry.event.type), ['model_request', 'model_response'])
+})
+
 test('工具结果按轮次和调用编号配对，等待确认和失败状态正确显示', () => {
   const call = { type: 'tool_call', round: 1, call_id: 'same-id', name: 'txt2img', input: { prompt: '猫' } }
   const events = [

@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 
 def _get_llm_client(model_id: int):
-    """按模型编号创建 AsyncOpenAI 客户端，返回 (client, model_name)。"""
+    """按对话模型编号创建客户端，返回客户端、模型名和上下文容量。"""
     model_info = get_language_model_info(model_id)
     if not model_info:
         raise HTTPException(status_code=404, detail=f"未找到语言模型配置（id={model_id}）")
@@ -78,7 +78,10 @@ async def _run_conversation_graph(
         if on_event:
             await on_event(event, data)
 
-    graph = create_conversation_workflow(workflow_tools=workflow_tools, llm_client=llm_client, model_name=model_name, on_event=record_event, skill_instruction=skill_instruction)
+    graph = create_conversation_workflow(
+        workflow_tools=workflow_tools, llm_client=llm_client, model_name=model_name,
+        on_event=record_event, skill_instruction=skill_instruction,
+    )
 
     messages = list((existing_state or {}).get("messages", []))
     if skill_instruction:
@@ -143,6 +146,7 @@ async def _run_conversation_graph(
     if not isinstance(reply, str) or not reply.strip():
         raise HTTPException(status_code=502, detail="本次处理未返回有效结果，请重试")
 
+    # 图结束后一次推送完整回复；SSE 期间还会单独推送进度和执行轨迹。
     if on_delta:
         await on_delta(reply)
 
@@ -245,7 +249,7 @@ async def chat_stream(request: ChatRequest, current_user: dict = Depends(get_cur
 
 
 async def _stream_chat_events(request: ChatRequest, current_user: dict):
-    """SSE 外壳：转发 progress/trace/delta，最后发送 done 或 error。"""
+    """聊天任务把事件放进队列，这个生成器取出事件并逐条发给浏览器。"""
     event_queue = asyncio.Queue()
 
     async def report_progress(message: str):
@@ -262,17 +266,19 @@ async def _stream_chat_events(request: ChatRequest, current_user: dict):
     chat_task = asyncio.create_task(
         _process_chat(request, current_user, report_progress, report_delta, report_event)
     )
+    waiting_started_at = time.perf_counter()
     try:
         yield _encode_sse("progress", {"message": "正在准备对话上下文"})
 
-        # 聊天结束后仍要发完队列中的文字，再发送最终结果。
+        # 聊天结束后，先发完队列里剩余的事件，再发送最终结果。
         while not chat_task.done() or not event_queue.empty():
             event = await _wait_for_chat_event(event_queue, chat_task)
             if event is not None:
                 event_name, data = event
                 yield _encode_sse(event_name, data)
             elif not chat_task.done():
-                yield ": keep-alive\n\n"
+                waited_seconds = round(time.perf_counter() - waiting_started_at)
+                yield _encode_sse("progress", {"message": f"模型仍在处理中，已等待 {waited_seconds} 秒…"})
 
         result = chat_task.result()
         yield _encode_sse("done", result.model_dump())
@@ -292,13 +298,11 @@ async def _stream_chat_events(request: ChatRequest, current_user: dict):
 
 
 async def _wait_for_chat_event(event_queue: asyncio.Queue, chat_task: asyncio.Task):
-    """等待下一条消息或聊天结束；15 秒无消息则返回 None，让发送方发心跳。"""
-    # 获得消息是不是为空？
+    """有新事件就返回事件，聊天先结束或等满 15 秒则返回 None。"""
     if not event_queue.empty():
         return event_queue.get_nowait()
-    # 如果消息空的话就再创建一个task去获取队列，等待下一条消息
+    # 队列为空时同时等新事件和聊天任务，任何一方先完成都能唤醒发送方。
     next_event_task = asyncio.create_task(event_queue.get())
-    #然后同时等待
     try:
         completed, _ = await asyncio.wait(
             (chat_task, next_event_task),
@@ -395,8 +399,7 @@ async def _process_chat(request: ChatRequest, current_user: dict, on_progress=No
             request_id, skill_id, len(skill_instruction), request.prompt_optimization,
         )
 
-    # 2. 新会话延迟到工具真正提交任务，或聊天成功后再创建。
-    # 这样“只追问/只优化但失败”的请求不会产生空的工作流会话。
+    # 2. 新会话按需创建：工具提交任务前需要会话编号，其他分支成功得到回复后再创建。
     def ensure_session():
         nonlocal session_id
         if session_id is None:
@@ -484,7 +487,7 @@ async def _process_chat(request: ChatRequest, current_user: dict, on_progress=No
             await on_delta(result["reply"])
     else:
         # 首次生成请求：LangGraph 负责意图识别、提示词优化和工具调用。
-        result = await _run_conversation_graph(
+         result = await _run_conversation_graph(
             request=request,
             workflow_tools=workflow_tools,
             existing_state=existing_state,
@@ -496,9 +499,8 @@ async def _process_chat(request: ChatRequest, current_user: dict, on_progress=No
             skill_instruction=skill_instruction,
         )
 
-    # 4. 保存本轮对话和会话状态。会话 parameters 只保存待确认请求；
-    #    已提交任务的状态和参数以 workflow_executions 为准。
-    # 5. 统一落库并返回；无论走哪个分支，都在这里生成会话和对话记录。
+    # 4. 三个分支在这里汇合，保存聊天消息和待续接状态，再打包最终响应。
+    #    已提交任务的执行记录位于 workflow_executions。
     session_id = ensure_session()
     pending_generation = workflow_tools.pending_generation if isinstance(workflow_tools.pending_generation, dict) else None
     generation_draft = result.get('generation_draft')

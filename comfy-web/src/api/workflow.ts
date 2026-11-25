@@ -65,6 +65,7 @@ export interface ContextUsage {
 export type WorkflowTrace =
   | { type: 'skill_call'; skill_id: string | null; status: 'loaded' | 'skipped'; instruction_chars: number; message: string }
   | { type: 'model_request'; round: number; model: string; message_count: number; tools: string[] }
+  | { type: 'model_response'; round?: number; model: string; status: 'received' | 'empty' | 'error'; elapsed_ms: number; choice_count: number; finish_reason?: string | null; content_type?: string; content_chars?: number | null; tool_call_count?: number | null; reasoning_content_chars?: number | null }
   | { type: 'tool_call'; round: number; call_id: string; name: string; input: unknown }
   | { type: 'tool_result'; round: number; call_id: string; name: string; output: Record<string, unknown> }
 
@@ -226,6 +227,7 @@ export async function sendWorkflowMessageStream(
   try {
     while (true) {
       const { value, done } = await reader.read()
+      // 一次网络读取可能只有半条事件，也可能收到多条。留住末尾的残片，下次继续拼接。
       buffer += decoder.decode(value, { stream: !done }).replace(/\r\n/g, '\n')
       const blocks = buffer.split('\n\n')
       buffer = blocks.pop() || ''
