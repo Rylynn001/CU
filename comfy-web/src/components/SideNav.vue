@@ -26,9 +26,9 @@ const themeMeta = computed(() => ({
 
 const navItems = [
   { path: '/', icon: House, label: '首页' },
+  { path: '/canvas', icon: Brush, label: 'AI 画布' },
   { path: '/image', icon: Picture, label: '图片生成' },
   { path: '/video', icon: VideoCamera, label: '视频生成' },
-  { path: '/canvas', icon: Brush, label: 'AI 画布' },
   { path: '/drama', icon: Film, label: '导演台' },
   { path: '/assets', icon: FolderOpened, label: '我的资产' },
 ]

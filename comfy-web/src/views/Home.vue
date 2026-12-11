@@ -4,6 +4,11 @@ const router = useRouter()
 
 const features = [
   {
+    path: '/canvas',
+    title: 'AI 画布',
+    desc: '在画布上组织提示词和参考素材，连接图片、视频生成节点。',
+  },
+  {
     path: '/image',
     title: '图片生成',
     desc: '基于 ComfyUI 的文生图、图生图工作台，支持多模型、多参数精细调控。',
@@ -17,6 +22,7 @@ const features = [
     path: '/node-panel',
     title: '节点面板',
     desc: '全新的节点式创作模式，多面板逐级溯源提示词与参考素材，理清创作链路。',
+    hidden: true,
   },
   {
     path: '/assets',
@@ -37,6 +43,7 @@ const features = [
       <section class="cards" aria-label="主要入口">
         <button
           v-for="feature in features"
+          v-show="!feature.hidden"
           :key="feature.path"
           type="button"
           class="feature-card"

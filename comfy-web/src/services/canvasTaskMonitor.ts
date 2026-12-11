@@ -1,5 +1,5 @@
 import { ElMessage } from 'element-plus'
-import { authFetch, getCanvas } from '../api/apiService'
+import { authFetch, getCanvas, getCanvasDepthJob, saveCanvas } from '../api/apiService'
 import type { CanvasNode } from './canvasGraph'
 
 type Board = Awaited<ReturnType<typeof getCanvas>>
@@ -57,6 +57,32 @@ export function refreshCanvasTasks(id: number): Promise<Board> {
     if (currentSession !== session) return board
     if (results.some(result => result.status === 'fulfilled' && result.value)) board = await getCanvas(id)
     if (currentSession !== session) return board
+
+    let depthChanged = false
+    await Promise.allSettled((board.document.nodes as unknown as CanvasNode[]).map(async node => {
+      const task = node.data.task
+      if (!task || task.state !== 'pending' || !task.depthJobId) return
+      const result = await getCanvasDepthJob(id, node.id, task.depthJobId)
+      if (result.status === 'completed' && result.asset_id) {
+        node.data.outputs.video = { dataType: 'VIDEO', value: { assetIds: [result.asset_id] } }
+        task.state = 'completed'
+        depthChanged = true
+      } else if (result.status === 'failed') {
+        task.state = 'failed'
+        task.error = result.error || '深度图处理失败'
+        depthChanged = true
+      }
+    }))
+    if (currentSession !== session) return board
+    if (depthChanged) {
+      const nodes = board.document.nodes as unknown as CanvasNode[]
+      const saved = await saveCanvas(id, {
+        name: board.name,
+        document: board.document,
+        base_node_ids: nodes.map(node => node.id),
+      })
+      board.document = saved.document
+    }
     trackCanvasTasks(id, board.name, board.document.nodes as unknown as CanvasNode[])
     for (const listener of listeners) listener(board)
     return board

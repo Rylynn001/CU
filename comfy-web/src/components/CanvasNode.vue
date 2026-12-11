@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow, type NodeProps } from '@vue-flow/core'
-import { CircleDashed, CircleDot, FileText, Image, Video, Loader2, Play } from '@lucide/vue'
+import { Box, CircleDashed, CircleDot, FileText, Image, Video, Loader2, Play } from '@lucide/vue'
 import { ElButton, ElInput, ElSelect, ElOption, ElInputNumber, ElSwitch, ElCard, ElDropdown, ElDropdownMenu, ElDropdownItem, ElSlider } from 'element-plus'
-import { canvasActionsKey, canvasReferences, type CanvasAsset, type CanvasNodeData } from '../services/canvasGraph'
+import { DIRECTOR_NODE, canvasActionsKey, canvasReferences, type CanvasAsset, type CanvasNodeData } from '../services/canvasGraph'
 import mediaReferenceInput from './mediaReferenceInput.vue'
 import ChatSkillPicker from './ChatSkillPicker.vue'
 import SegmentedControl from './SegmentedControl.vue'
@@ -16,9 +16,13 @@ const { updateNodeInternals, viewport, connectionLookup, findNode, getNodes, get
 const references = computed(() => canvasReferences(getNodes.value, actions.assets.value, getEdges.value, props.id))
 
 const generating = computed(() => props.type.includes('Generation'))
-const isVideo = computed(() => props.type.includes('video'))
+const isDepth = computed(() => props.type === 'remote-depthNode')
+const isVideo = computed(() => props.type.includes('video') || isDepth.value)
 const isText = computed(() => props.type === 'remote-textNode')
+const isDirector = computed(() => props.type === DIRECTOR_NODE)
 const busy = computed(() => props.data.task?.state === 'pending' || actions.isSubmitting(props.id))
+const hasVideoInput = computed(() => references.value.some(item => item.type === 'video') ||
+  (props.data.inputAssetIds ?? []).some(id => actions.assets.value[id]?.type === 'video'))
 const models = computed(() => isVideo.value ? actions.videoModels.value : actions.imageModels.value)
 const selectedModel = computed(() => models.value.find(model => String(model.id) === String(props.data.model)))
 const parameterFields = computed(() => (selectedModel.value?.parameters?.fields ?? []).filter(field => !['aspect_ratio', 'ratio', 'size'].includes(field.key)))
@@ -170,9 +174,9 @@ function handleCommand(command: string) {
 </script>
 
 <template>
-  <article ref="nodeArticle" class="canvas-node" :class="{ selected, generating: busy }" :style="{ width: data.width ? `${data.width}px` : undefined, height: data.height ? `${data.height}px` : undefined }" @dblclick.stop="previewMedia()">
+  <article ref="nodeArticle" class="canvas-node" :class="{ selected, generating: busy }" :style="{ width: data.width ? `${data.width}px` : undefined, height: data.height ? `${data.height}px` : undefined }" @dblclick.stop="isDirector ? actions.openDirector(id) : previewMedia()">
     <header class="node-header">
-      <component :is="isText ? FileText : isVideo ? Video : Image" class="node-kind-icon" :size="14" aria-hidden="true" />
+      <component :is="isDirector ? Box : isText ? FileText : isVideo ? Video : Image" class="node-kind-icon" :size="14" aria-hidden="true" />
       <input
         v-if="editingLabel"
         ref="labelInput"
@@ -204,7 +208,11 @@ function handleCommand(command: string) {
       </ElDropdown>
     </header>
     <ElCard class="node-card" shadow="never" :body-style="{ padding: '8px' }">
-      <div v-if="busy && !media.length" class="node-loading" role="status" aria-label="生成中">
+      <div v-if="isDirector" class="node-empty">
+        <Box :size="28" aria-hidden="true" />
+        <ElButton class="nodrag" @click.stop="actions.openDirector(id)">打开导演台</ElButton>
+      </div>
+      <div v-else-if="busy && !media.length" class="node-loading" role="status" aria-label="生成中">
         <Loader2 class="loading-icon" :size="22" aria-hidden="true" />
         <span>生成中…</span>
       </div>
@@ -222,12 +230,12 @@ function handleCommand(command: string) {
         </template>
       </div>
       <div v-else class="node-empty">
-        <span>{{ generating ? '创作从这里开始' : '从资产库选择素材' }}</span>
-        <small>{{ generating ? '连接参考素材，或直接输入描述' : '素材沿用现有资产库' }}</small>
+        <span>{{ generating ? '创作从这里开始' : isDepth ? '连接视频或选择视频素材' : '从资产库选择素材' }}</span>
+        <small>{{ generating ? '连接参考素材，或直接输入描述' : isDepth ? '处理后输出深度视频' : '素材沿用现有资产库' }}</small>
       </div>
       <p v-if="data.task?.error" class="node-error" role="alert">{{ data.task.error }}</p>
       <p v-if="data.task?.warning" class="node-error node-warning" role="status">{{ data.task.warning }}</p>
-      <div v-if="!generating && !isText" class="nodrag node-footer">
+      <div v-if="!generating && !isText && !isDirector" class="nodrag node-footer">
         <ElButton size="small" @click="actions.pick(id)">选择素材</ElButton>
       </div>
     </ElCard>
@@ -285,6 +293,10 @@ function handleCommand(command: string) {
       </div>
       <ElButton class="generate-button" :loading="busy" :disabled="!data.model" @click="actions.run(id)">{{ busy ? '正在生成' : isVideo ? '生成视频' : '生成图片' }}</ElButton>
     </section>
+    <section v-if="isDepth && selected" class="node-settings nodrag nopan nowheel" @keydown.stop @dblclick.stop>
+      <p class="depth-description">Video Depth Anything · ViT-S</p>
+      <ElButton class="generate-button" :loading="busy" :disabled="!hasVideoInput" @click="actions.run(id)">{{ busy ? '正在处理' : '生成深度图' }}</ElButton>
+    </section>
   </article>
 </template>
 
@@ -295,6 +307,8 @@ function handleCommand(command: string) {
   color: var(--el-text-color-primary, var(--color-text));
   text-align: left;
 }
+
+.depth-description { margin: 0 0 10px; color: var(--color-muted); font-size: 12px; }
 .canvas-node.selected { z-index: 2; }
 
 .node-header {

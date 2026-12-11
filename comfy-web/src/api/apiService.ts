@@ -127,6 +127,12 @@ export async function saveCanvas(canvasId: number, payload: { name: string; docu
   return res.json()
 }
 
+export async function getCanvasDepthJob(canvasId: number, nodeId: string, jobId: string): Promise<{ status: string; asset_id?: number; error?: string }> {
+  const res = await authFetch(`${BASE}/canvases/${canvasId}/nodes/${encodeURIComponent(nodeId)}/depth/${encodeURIComponent(jobId)}`)
+  if (!res.ok) throw new Error(`深度图任务查询失败: ${res.status}`)
+  return res.json()
+}
+
 // 图片生成请求参数
 export interface ApiGenerateParams {
   model: number

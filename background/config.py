@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     MINIMAX_API_KEY: str = ""
     MINIMAX_BASE_URL: str = "https://api.vectorengine.ai/minimax/v1"
 
+    # 深度图服务
+    DEPTH_ANYTHING_BASE_URL: str = ""
+
     # Qwen 配置
     QWEN_API_KEY: str = ""
     QWEN_BASE_URL: str = ""

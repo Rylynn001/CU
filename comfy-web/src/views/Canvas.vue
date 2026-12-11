@@ -7,14 +7,15 @@ import { Background } from '@vue-flow/background'
 import { MiniMap } from '@vue-flow/minimap'
 import { ElButton, ElSelect, ElOption, ElMessage, ElDropdown, ElDropdownMenu, ElDropdownItem, ElInputNumber, ElTooltip } from 'element-plus'
 import { Picture, VideoCamera, Document } from '@element-plus/icons-vue'
-import { Focus, Folders, Hand, Info, LogOut, Magnet, Map, MousePointer2, MousePointerClick, Network, Plus as PlusIcon, Search, Workflow, RotateCcw, RotateCw } from '@lucide/vue'
+import { Box, Focus, Folders, Hand, Info, LogOut, Magnet, Map, MousePointer2, MousePointerClick, Network, Plus as PlusIcon, Search, Workflow, RotateCcw, RotateCw } from '@lucide/vue'
 import CanvasNodeComponent from '../components/CanvasNode.vue'
 import AssetPicker from '../components/AssetPicker.vue'
 import MediaViewer from '../components/MediaViewer.vue'
 import AiChatPanel from '../components/AiChatPanel.vue'
+import CanvasDirector from '../components/CanvasDirector.vue'
 import AiBlobWarpAvatar from '../components/AiBlobWarpAvatar.vue'
 import { authFetch, createCanvas, deleteCanvas, getApiModels, getCanvas, listCanvases, renameCanvas, saveCanvas, uploadInputImage, type ApiModel, type CanvasSummary, type CanvasDocument } from '../api/apiService'
-import { canvasActionsKey, canvasReferences, collectInputs, makeNode, nodeKinds, validConnection, type CanvasAsset, type CanvasNode, type CanvasEdge, type CanvasParameterValue, type PromptOptimizationTarget } from '../services/canvasGraph'
+import { DIRECTOR_NODE, canvasActionsKey, canvasReferences, collectInputs, makeNode, nodeKinds, validConnection, type CanvasAsset, type CanvasNode, type CanvasEdge, type CanvasParameterValue, type PromptOptimizationTarget } from '../services/canvasGraph'
 import { arrangeCanvas } from '../services/arrangeCanvas'
 import { forgetCanvasTasks, refreshCanvasTasks, setActiveCanvas, subscribeCanvasTasks, trackCanvasTasks } from '../services/canvasTaskMonitor'
 import '@vue-flow/core/dist/style.css'
@@ -40,6 +41,7 @@ const previewAsset = ref<CanvasAsset>()
 const imageModels = ref<ApiModel[]>([])
 const videoModels = ref<ApiModel[]>([])
 const chatReferences = computed(() => canvasReferences(nodes.value, assets.value))
+const directorNode = ref<{ id: string; label: string }>()
 const pickerVisible = ref(false)
 const pickerNode = ref<string>()
 const fileInput = ref<HTMLInputElement>()
@@ -168,6 +170,7 @@ function syncModelParameters(node: CanvasNode, model?: ApiModel) {
 }
 
 function normalizeNode(node: CanvasNode) {
+  if (node.type === DIRECTOR_NODE) return
   node.data.parameters ??= {}
   if (!node.data.parameters.aspect_ratio && node.data.ratio) node.data.parameters.aspect_ratio = node.data.ratio
   if (!node.data.parameters.quality && node.data.quality) node.data.parameters.quality = node.data.quality
@@ -509,10 +512,16 @@ function undoArrange() {
 
 function pick(id?: string) { pickerNode.value = id; pickerVisible.value = true }
 
-function applyAssets(selected: Array<{ id: number; location: string; asset_type?: string }>) {
-  const target = nodes.value.find(node => node.id === pickerNode.value)
+function applyAssets(selected: Array<{ id: number; location: string; asset_type?: string }>, fromDirector = false) {
+  const target = fromDirector ? undefined : nodes.value.find(node => node.id === pickerNode.value)
   for (const asset of selected) {
     const video = asset.asset_type === 'video'
+    if (target?.type === 'remote-depthNode') {
+      if (!video) { ElMessage.warning('深度图节点仅支持视频素材'); continue }
+      target.data.inputAssetIds = [...new Set([...(target.data.inputAssetIds ?? []), asset.id])]
+      assets.value[asset.id] = { id: asset.id, type: 'video', url: `/api/api-proxy/output/${encodeURIComponent(asset.location.split(/[/\\\\]/).pop()!)}` }
+      continue
+    }
     if (target && (target.type === 'remote-videoNode') !== video) { ElMessage.warning('素材类型与节点不匹配'); continue }
     const node = target ?? addNode(video ? 'remote-videoNode' : 'remote-imageNode', { x: 100 + nodes.value.length * 36, y: 120 + nodes.value.length * 32 })
     if (!node) continue
@@ -520,6 +529,20 @@ function applyAssets(selected: Array<{ id: number; location: string; asset_type?
     node.data!.outputs[port] = { dataType: video ? 'VIDEO' : 'IMAGE', value: { assetIds: [asset.id] } }
   }
   void hydrateAssets().catch(error => ElMessage.warning(message(error)))
+}
+
+async function importDirectorCaptures(files: File[]) {
+  if (uploadBusy.value) return
+  const boardId = activeId.value
+  uploadBusy.value = true
+  try {
+    for (const file of files) {
+      const asset = await uploadInputImage(file)
+      if (activeId.value !== boardId || disposed) return
+      applyAssets([{ ...asset, asset_type: file.type.startsWith('video/') ? 'video' : 'picture' }], true)
+    }
+  } catch (error) { ElMessage.error(message(error)) }
+  finally { uploadBusy.value = false }
 }
 
 async function upload(event: Event) {
@@ -563,6 +586,22 @@ async function run(id: string) {
   try {
     const data = node.data!
     const input = collectInputs(id, nodes.value, edges.value)
+    if (node.type === 'remote-depthNode') {
+      const inputAssetId = [...input.assetIds, ...(data.inputAssetIds ?? [])]
+        .find(assetId => assets.value[assetId]?.type === 'video')
+      if (!inputAssetId) throw new Error('请连接视频节点或从素材库选择视频')
+      await persist()
+      const response = await authFetch(`/api/api-proxy/canvases/${activeId.value}/nodes/${encodeURIComponent(id)}/depth`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ input_asset_id: inputAssetId }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : '深度图任务提交失败')
+      data.task = { taskId: result.job_id, historyId: 0, depthJobId: result.job_id, state: 'pending' }
+      trackCanvasTasks(activeId.value!, name.value, nodes.value)
+      await persist()
+      return
+    }
     const prompt = [...input.texts, data.prompt].filter(Boolean).join('\n').trim()
     if (!prompt) throw new Error('请填写提示词或连接文本节点')
     if (!data.model) throw new Error('请选择模型')
@@ -591,8 +630,8 @@ function mergeGenerationNodes(incoming: CanvasNode[], incomingEdges: CanvasEdge[
     if (!local) {
       // 已加载后被用户删除的节点不再补回；只补入助手新建的节点。
       if (!known.has(serverNode.id)) { nodes.value.push(serverNode); added.push(serverNode.id) }
-    } else if (serverNode.data.executionId) {
-      local.data.executionId = serverNode.data.executionId
+    } else if (serverNode.data.executionId || serverNode.data.task?.depthJobId) {
+      if (serverNode.data.executionId) local.data.executionId = serverNode.data.executionId
       if (serverNode.data.task) local.data.task = serverNode.data.task
       if (serverNode.data.task?.state === 'completed') local.data.outputs = serverNode.data.outputs
     }
@@ -629,7 +668,7 @@ function contextMenu(event: MouseEvent) {
 }
 
 function keydown(event: KeyboardEvent) {
-  if (previewAsset.value) return
+  if (previewAsset.value || directorNode.value) return
   if ((event.target as HTMLElement).closest('input,textarea,select,[contenteditable="true"],.el-dialog')) return
   if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); deleteSelection() }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') { event.preventDefault(); nodes.value.filter(node => node.selected).forEach(node => duplicate(node.id)) }
@@ -663,6 +702,10 @@ function applyOptimizedPrompt(target: PromptOptimizationTarget, prompt: string) 
 }
 
 provide(canvasActionsKey, {
+  openDirector: id => {
+    const node = nodes.value.find(item => item.id === id && item.type === DIRECTOR_NODE)
+    if (node && activeId.value) directorNode.value = { id, label: node.data.label }
+  },
   assets,
   imageModels,
   videoModels,
@@ -720,7 +763,9 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
           <div class="empty-actions">
             <button type="button" @click="addNode('remote-imageGenerationNode')"><span class="action-icon"><Picture /></span><span>图片生成</span></button>
             <button type="button" @click="addNode('remote-videoGenerationNode')"><span class="action-icon"><VideoCamera /></span><span>视频生成</span></button>
+            <button type="button" @click="addNode('remote-depthNode')"><span class="action-icon"><VideoCamera /></span><span>深度图</span></button>
             <button type="button" @click="addNode('remote-textNode')"><span class="action-icon"><Document /></span><span>文本</span></button>
+            <button type="button" @click="addNode(DIRECTOR_NODE)"><span class="action-icon"><Box :size="18" /></span><span>3D导演台</span></button>
           </div>
         </template>
         <template v-else>
@@ -804,6 +849,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
       <button v-for="kind in connectionCandidates()" :key="kind.type" @click="addConnectedNode(kind.type)">{{ kind.label }}</button>
     </div>
     <AssetPicker v-model:visible="pickerVisible" :max-select="pickerNode ? 1 : 20" allow-video @select="applyAssets" />
+    <CanvasDirector v-if="directorNode && activeId" :canvas-id="activeId" :node="directorNode" :references="chatReferences"
+      @close="directorNode = undefined" @captures="importDirectorCaptures" />
     <MediaViewer :visible="!!previewAsset" :src="previewAsset?.url ?? ''" :type="previewAsset?.type" :asset-id="previewAsset?.id" @close="previewAsset = undefined" />
     <AiChatPanel v-if="homeMode || ready" ref="chatPanel" v-model="chatPanelOpen" :canvas-id="homeMode ? homeCanvasId : activeId" :prepare-canvas="prepareChatCanvas" :references="homeMode ? [] : chatReferences" :boards="boards" :home-mode="homeMode" :home-loading="loadingBoards || loading || creating" :home-error="loadError" :rename-canvas="renameBoard" :delete-canvas="removeBoard" :create-canvas="createNamedBoard"
       @apply-prompt="applyOptimizedPrompt"

@@ -16,6 +16,16 @@ test('端口类型限制参考素材，拒绝自连接、重复连接和环路',
   assert.equal(validConnection({ source: second.id, sourceHandle: 'image', target: image.id, targetHandle: 'in' }, [...nodes, second], [{ id: 'forward', source: image.id, sourceHandle: 'image', target: second.id, targetHandle: 'in' }]), false)
 })
 
+test('深度图节点只接收视频，并将深度视频作为视频输出', () => {
+  const source = makeNode('remote-videoNode', { x: 0, y: 0 })
+  const image = makeNode('remote-imageNode', { x: 0, y: 200 })
+  const depth = makeNode('remote-depthNode', { x: 400, y: 0 })
+  assert.equal(depth.data.handles.find(handle => handle.type === 'target').dataType, 'VIDEO')
+  assert.equal(depth.data.handles.find(handle => handle.type === 'source').dataType, 'VIDEO')
+  assert.equal(validConnection({ source: source.id, sourceHandle: 'video', target: depth.id, targetHandle: 'in' }, [source, depth], []), true)
+  assert.equal(validConnection({ source: image.id, sourceHandle: 'image', target: depth.id, targetHandle: 'in' }, [image, depth], []), false)
+})
+
 test('文本及多个参考资产转换为现有生成接口输入，资产去重且保序', () => {
   const text = makeNode('remote-textNode', { x: 0, y: 0 })
   const image = makeNode('remote-imageNode', { x: 0, y: 200 })

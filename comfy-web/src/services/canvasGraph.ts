@@ -6,6 +6,7 @@ import type { ApiModel } from '../api/apiService'
 export type CanvasParameterValue = string | number | boolean
 
 export type MediaType = 'IMAGE' | 'VIDEO' | 'STRING'
+export const DIRECTOR_NODE = 'remote-director3dNode'
 export interface CanvasHandle {
   id: string
   type: 'source' | 'target'
@@ -29,7 +30,7 @@ export interface CanvasNodeData {
   n?: number
   handles: CanvasHandle[]
   outputs: Record<string, { dataType: MediaType; value: { assetIds: number[] } | string }>
-  task?: { taskId: string; historyId: number; state: 'pending' | 'completed' | 'failed'; error?: string; warning?: string }
+  task?: { taskId: string; historyId: number; depthJobId?: string; state: 'pending' | 'completed' | 'failed'; error?: string; warning?: string }
 }
 export interface CanvasNode {
   id: string
@@ -91,7 +92,9 @@ export function canvasReferences(nodes: CanvasNode[], assets: Record<number, Can
 export const nodeKinds = [
   { type: 'remote-imageGenerationNode', label: '图片生成', output: 'IMAGE' },
   { type: 'remote-videoGenerationNode', label: '视频生成', output: 'VIDEO' },
+  { type: 'remote-depthNode', label: '深度图', output: 'VIDEO' },
   { type: 'remote-textNode', label: '文本', output: 'STRING' },
+  { type: DIRECTOR_NODE, label: '3D导演台', output: null },
   { type: 'remote-imageNode', label: '图片素材', output: 'IMAGE' },
   { type: 'remote-videoNode', label: '视频素材', output: 'VIDEO' },
 ] as const
@@ -99,10 +102,10 @@ export const nodeKinds = [
 export function makeNode(type: string, position: { x: number; y: number }): CanvasNode {
   const kind = nodeKinds.find(item => item.type === type) ?? nodeKinds[0]
   const generating = type.includes('Generation')
-  const port = kind.output === 'STRING' ? 'text' : kind.output.toLowerCase()
   const handles: CanvasHandle[] = []
   if (generating) handles.push({ id: 'in', type: 'target', dataType: kind.output === 'IMAGE' ? ['IMAGE', 'STRING'] : ['IMAGE', 'VIDEO', 'STRING'], label: '参考素材、文本输入' })
-  handles.push({ id: port, type: 'source', dataType: kind.output, label: `${kind.label}输出` })
+  if (type === 'remote-depthNode') handles.push({ id: 'in', type: 'target', dataType: 'VIDEO', label: '输入视频' })
+  if (kind.output) handles.push({ id: kind.output === 'STRING' ? 'text' : kind.output.toLowerCase(), type: 'source', dataType: kind.output, label: `${kind.label}输出` })
   return {
     id: generateNodeId(), type, position,
     data: { label: kind.label, prompt: '', model: '', parameters: {}, handles, outputs: {} },
@@ -146,6 +149,7 @@ export function collectInputs(nodeId: string, nodes: CanvasNode[], edges: Canvas
 }
 
 export interface CanvasActions {
+  openDirector: (id: string) => void
   isSubmitting: (id: string) => boolean
   assets: Ref<Record<number, CanvasAsset>>
   imageModels: Ref<ApiModel[]>
