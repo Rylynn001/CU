@@ -9,13 +9,14 @@ import { ElButton, ElSelect, ElOption, ElMessage, ElDropdown, ElDropdownMenu, El
 import { Picture, VideoCamera, Document } from '@element-plus/icons-vue'
 import { Box, Focus, Folders, Hand, Info, LogOut, Magnet, Map, MousePointer2, MousePointerClick, Network, Plus as PlusIcon, Search, Workflow, RotateCcw, RotateCw } from '@lucide/vue'
 import CanvasNodeComponent from '../components/CanvasNode.vue'
+import CanvasGroupNode from '../components/CanvasGroupNode.vue'
 import AssetPicker from '../components/AssetPicker.vue'
 import MediaViewer from '../components/MediaViewer.vue'
 import AiChatPanel from '../components/AiChatPanel.vue'
 import CanvasDirector from '../components/CanvasDirector.vue'
 import AiBlobWarpAvatar from '../components/AiBlobWarpAvatar.vue'
 import { authFetch, createCanvas, deleteCanvas, getApiModels, getCanvas, listCanvases, renameCanvas, saveCanvas, uploadInputImage, type ApiModel, type CanvasSummary, type CanvasDocument } from '../api/apiService'
-import { DIRECTOR_NODE, canvasActionsKey, canvasReferences, collectInputs, makeNode, nodeKinds, validConnection, type CanvasAsset, type CanvasNode, type CanvasEdge, type CanvasParameterValue, type PromptOptimizationTarget } from '../services/canvasGraph'
+import { DEPTH_NODE_DEFAULTS, DIRECTOR_NODE, GROUP_NODE, canvasActionsKey, canvasReferences, collectInputs, makeNode, nodeKinds, validConnection, type CanvasAsset, type CanvasNode, type CanvasEdge, type CanvasParameterValue, type PromptOptimizationTarget } from '../services/canvasGraph'
 import { arrangeCanvas } from '../services/arrangeCanvas'
 import { forgetCanvasTasks, refreshCanvasTasks, setActiveCanvas, subscribeCanvasTasks, trackCanvasTasks } from '../services/canvasTaskMonitor'
 import '@vue-flow/core/dist/style.css'
@@ -44,6 +45,7 @@ const chatReferences = computed(() => canvasReferences(nodes.value, assets.value
 const directorNode = ref<{ id: string; label: string }>()
 const pickerVisible = ref(false)
 const pickerNode = ref<string>()
+const pickerPosition = ref<{ x: number; y: number }>()
 const fileInput = ref<HTMLInputElement>()
 const uploadBusy = ref(false)
 const creating = ref(false)
@@ -82,9 +84,28 @@ const historyStack = ref<HistorySnapshot[]>([])
 const historyIndex = ref(-1)
 const MAX_HISTORY = 50
 
+function persistedNode(node: CanvasNode) {
+  return {
+    id: node.id,
+    type: node.type,
+    position: { x: node.position.x, y: node.position.y },
+    data: node.data,
+    ...(node.parentNode ? { parentNode: node.parentNode } : {}),
+    ...(node.extent ? { extent: node.extent } : {}),
+    ...(node.width ? { width: node.width } : {}),
+    ...(node.height ? { height: node.height } : {}),
+    ...(node.zIndex !== undefined ? { zIndex: node.zIndex } : {}),
+    ...(node.selectable !== undefined ? { selectable: node.selectable } : {}),
+    ...(node.draggable !== undefined ? { draggable: node.draggable } : {}),
+    ...(node.connectable !== undefined ? { connectable: node.connectable } : {}),
+    ...(node.focusable !== undefined ? { focusable: node.focusable } : {}),
+    ...(node.deletable !== undefined ? { deletable: node.deletable } : {}),
+  }
+}
+
 function takeSnapshot(): HistorySnapshot {
   return {
-    nodes: JSON.stringify(nodes.value.map(n => ({ id: n.id, type: n.type, position: { x: n.position.x, y: n.position.y }, data: JSON.parse(JSON.stringify(n.data)) }))),
+    nodes: JSON.stringify(nodes.value.map(node => ({ ...persistedNode(node), data: JSON.parse(JSON.stringify(node.data)) }))),
     edges: JSON.stringify(edges.value.map(e => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle, targetHandle: e.targetHandle, type: e.type }))),
   }
 }
@@ -126,7 +147,10 @@ function showEdgeDisconnect(event: MouseEvent | TouchEvent, edgeId: string) {
   edgeDisconnect.value = { id: edgeId, x: event.clientX, y: event.clientY }
 }
 
-const nodeTypes = Object.fromEntries(nodeKinds.map(kind => [kind.type, markRaw(CanvasNodeComponent)]))
+const nodeTypes = {
+  ...Object.fromEntries(nodeKinds.map(kind => [kind.type, markRaw(CanvasNodeComponent)])),
+  [GROUP_NODE]: markRaw(CanvasGroupNode),
+}
 // 节点被选中或拖动时，连接到它的连线高亮并显示流动动画。
 const defaultEdgeOptions = markRaw({
   type: 'simplebezier',
@@ -142,13 +166,20 @@ const defaultEdgeOptions = markRaw({
 // 与 Toonflow 相同，只持久化文档字段，排除 Vue Flow 的测量及交互状态。
 const document = computed<CanvasDocument>(() => ({
   version: 1,
-  nodes: nodes.value.map(node => ({ id: node.id, type: node.type, position: { x: node.position.x, y: node.position.y }, data: node.data })),
+  nodes: nodes.value.map(node => persistedNode(node)),
   edges: edges.value.map(edge => ({ id: edge.id, source: edge.source, target: edge.target, sourceHandle: edge.sourceHandle, targetHandle: edge.targetHandle, type: 'simplebezier' })),
   viewport: viewport.value,
 }))
 const snapshot = computed(() => JSON.stringify({ name: name.value, document: document.value }))
 const dirty = computed(() => ready.value && snapshot.value !== savedSnapshot.value)
-const selectedCount = computed(() => nodes.value.filter(node => node.selected).length)
+const nodeCount = computed(() => nodes.value.filter(node => node.type !== GROUP_NODE).length)
+const selectedCount = computed(() => nodes.value.filter(node => node.selected && node.type !== GROUP_NODE).length)
+const selectedGroupCount = computed(() => new Set(nodes.value.filter(node => node.selected && node.type !== GROUP_NODE && node.parentNode).map(node => node.parentNode)).size)
+const canGroup = computed(() => selectedCount.value >= 2 && selectedGroupCount.value === 0)
+const canUngroup = computed(() => selectedGroupCount.value > 0)
+
+// 只允许一个节点的参数面板打开（避免选中多个时全打开）
+const openParameterNode = ref<string | null>(null)
 const canEdit = computed(() => ready.value && !loading.value)
 
 function modelForNode(node: CanvasNode) {
@@ -170,6 +201,11 @@ function syncModelParameters(node: CanvasNode, model?: ApiModel) {
 }
 
 function normalizeNode(node: CanvasNode) {
+  if (node.type === GROUP_NODE) return
+  if (node.type === 'remote-depthNode') {
+    node.data.parameters = { ...DEPTH_NODE_DEFAULTS, ...node.data.parameters }
+    return
+  }
   if (node.type === DIRECTOR_NODE) return
   node.data.parameters ??= {}
   if (!node.data.parameters.aspect_ratio && node.data.ratio) node.data.parameters.aspect_ratio = node.data.ratio
@@ -371,6 +407,87 @@ function addNode(type: string, position?: { x: number; y: number }) {
   return node
 }
 
+function groupSelection() {
+  if (!canEdit.value) return
+  const selected = nodes.value.filter(node => node.selected && node.type !== GROUP_NODE)
+  if (selected.length < 2) return
+
+  // 计算所有节点的边界
+  const graphNodes = flow.getNodes.value
+  const bounds = selected.map(node => {
+    const graphNode = graphNodes.find(item => item.id === node.id)
+    const position = graphNode?.computedPosition ?? node.position
+    const width = graphNode?.dimensions.width || node.width || 220
+    const height = graphNode?.dimensions.height || node.height || 180
+    return { node, position, width, height }
+  })
+
+  const padding = 24
+  const left = Math.min(...bounds.map(item => item.position.x)) - padding
+  const top = Math.min(...bounds.map(item => item.position.y)) - padding - 18
+  const right = Math.max(...bounds.map(item => item.position.x + item.width)) + padding
+  const bottom = Math.max(...bounds.map(item => item.position.y + item.height)) + padding
+
+  // 创建 group node - 使用正确的 Vue Flow group node 配置
+  const group: CanvasNode = {
+    id: generateCanvasId(),
+    type: GROUP_NODE,
+    position: { x: left, y: top },
+    width: right - left,
+    height: bottom - top,
+    data: { label: '节点组', prompt: '', model: '', parameters: {}, handles: [], outputs: {} },
+    // Group node 特性
+    draggable: true,
+    selectable: true,
+    deletable: true,
+    focusable: true,
+    // 子节点配置
+    extent: 'parent',
+    parentNode: undefined,
+  }
+
+  // 将选中的节点移动到 group 内
+  const newNodes = [group]
+  for (const item of bounds) {
+    // 保存节点的绝对位置
+    const graphNode = graphNodes.find(n => n.id === item.node.id)
+    const absolutePos = graphNode?.computedPosition ?? item.node.position
+
+    item.node.parentNode = group.id
+    item.node.extent = 'parent'
+    // 设置相对位置
+    item.node.position = { x: absolutePos.x - left, y: absolutePos.y - top }
+    item.node.selectable = true
+    newNodes.push(item.node)
+  }
+
+  nodes.value = newNodes
+  menu.value = undefined
+  pushHistory()
+}
+
+function ungroupSelection() {
+  if (!canEdit.value) return
+  const groupIds = new Set(nodes.value.filter(node => node.selected && node.type === GROUP_NODE).map(node => node.id))
+  if (!groupIds.size) return
+
+  const graphNodes = flow.getNodes.value
+  const newNodes = nodes.value.filter(node => !groupIds.has(node.id))
+
+  for (const node of newNodes) {
+    if (!node.parentNode || !groupIds.has(node.parentNode)) continue
+    const absolute = graphNodes.find(item => item.id === node.id)?.computedPosition
+    if (absolute) {
+      node.position = { x: absolute.x, y: absolute.y }
+    }
+    delete node.parentNode
+    delete node.extent
+  }
+
+  nodes.value = newNodes
+  pushHistory()
+}
+
 function connect(connection: Connection) {
   if (!canEdit.value || !validConnection(connection, nodes.value, edges.value)) return
   edges.value.push({ ...connection, id: generateCanvasId(), type: 'simplebezier' })
@@ -462,12 +579,16 @@ function duplicate(id: string) {
 
 function remove(id: string) {
   if (!canEdit.value) return
-  if (nodes.value.find(node => node.id === id)?.data?.task?.state === 'pending' || submitting.has(id)) {
+  const target = nodes.value.find(node => node.id === id)
+  if (target?.data?.task?.state === 'pending' || submitting.has(id)) {
     ElMessage.warning('请等待节点生成完成后再移除')
     return
   }
   nodes.value = nodes.value.filter(node => node.id !== id)
   edges.value = edges.value.filter(edge => edge.source !== id && edge.target !== id)
+  if (target?.parentNode && !nodes.value.some(node => node.parentNode === target.parentNode)) {
+    nodes.value = nodes.value.filter(node => node.id !== target.parentNode)
+  }
   pushHistory()
 }
 
@@ -510,11 +631,21 @@ function undoArrange() {
   saveState.value = '未保存'
 }
 
-function pick(id?: string) { pickerNode.value = id; pickerVisible.value = true }
+function pick(id?: string, position?: { x: number; y: number }) {
+  pickerNode.value = id
+  pickerPosition.value = position
+  pickerVisible.value = true
+}
+
+function openUpload(position?: { x: number; y: number }) {
+  pickerPosition.value = position
+  fileInput.value?.click()
+}
 
 function applyAssets(selected: Array<{ id: number; location: string; asset_type?: string }>, fromDirector = false) {
   const target = fromDirector ? undefined : nodes.value.find(node => node.id === pickerNode.value)
-  for (const asset of selected) {
+  const insertPosition = pickerPosition.value
+  for (const [index, asset] of selected.entries()) {
     const video = asset.asset_type === 'video'
     if (target?.type === 'remote-depthNode') {
       if (!video) { ElMessage.warning('深度图节点仅支持视频素材'); continue }
@@ -523,11 +654,14 @@ function applyAssets(selected: Array<{ id: number; location: string; asset_type?
       continue
     }
     if (target && (target.type === 'remote-videoNode') !== video) { ElMessage.warning('素材类型与节点不匹配'); continue }
-    const node = target ?? addNode(video ? 'remote-videoNode' : 'remote-imageNode', { x: 100 + nodes.value.length * 36, y: 120 + nodes.value.length * 32 })
+    const node = target ?? addNode(video ? 'remote-videoNode' : 'remote-imageNode', insertPosition
+      ? { x: insertPosition.x + index * 36, y: insertPosition.y + index * 36 }
+      : { x: 100 + nodes.value.length * 36, y: 120 + nodes.value.length * 32 })
     if (!node) continue
     const port = video ? 'video' : 'image'
     node.data!.outputs[port] = { dataType: video ? 'VIDEO' : 'IMAGE', value: { assetIds: [asset.id] } }
   }
+  pickerPosition.value = undefined
   void hydrateAssets().catch(error => ElMessage.warning(message(error)))
 }
 
@@ -547,10 +681,14 @@ async function importDirectorCaptures(files: File[]) {
 
 async function upload(event: Event) {
   const input = event.target as HTMLInputElement
+  const insertPosition = pickerPosition.value
   uploadBusy.value = true
   try {
-    for (const file of Array.from(input.files ?? [])) {
+    for (const [index, file] of Array.from(input.files ?? []).entries()) {
       const asset = await uploadInputImage(file)
+      pickerPosition.value = insertPosition
+        ? { x: insertPosition.x + index * 36, y: insertPosition.y + index * 36 }
+        : undefined
       applyAssets([{ ...asset, asset_type: file.type.startsWith('video/') ? 'video' : 'picture' }])
     }
   } catch (error) { ElMessage.error(message(error)) }
@@ -593,7 +731,12 @@ async function run(id: string) {
       await persist()
       const response = await authFetch(`/api/api-proxy/canvases/${activeId.value}/nodes/${encodeURIComponent(id)}/depth`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ input_asset_id: inputAssetId }),
+        body: JSON.stringify({
+          input_asset_id: inputAssetId,
+          model_name: data.parameters?.model_name ?? DEPTH_NODE_DEFAULTS.model_name,
+          pred_only: data.parameters?.pred_only ?? DEPTH_NODE_DEFAULTS.pred_only,
+          grayscale: data.parameters?.grayscale ?? DEPTH_NODE_DEFAULTS.grayscale,
+        }),
       })
       const result = await response.json()
       if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : '深度图任务提交失败')
@@ -722,6 +865,7 @@ provide(canvasActionsKey, {
   preview: asset => { previewAsset.value = asset },
   duplicate,
   remove,
+  openParameterNode: (id: string | null) => { openParameterNode.value = id },
 })
 const unsubscribeTasks = subscribeCanvasTasks(board => { void syncGenerationNodes(board.id, board) })
 onMounted(async () => {
@@ -752,7 +896,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
       </ElSelect>
     </header>
     <div v-show="!homeMode" class="canvas-workspace" :class="{ 'hand-mode': handMode }" @contextmenu.prevent="contextMenu" @pointerdown.capture="ignorePaneClick = false" @dragover.prevent="dragover" @drop.prevent="drop">
-      <VueFlow v-model:nodes="nodes" v-model:edges="edges" id="creative-canvas" :node-types="nodeTypes" :default-edge-options="defaultEdgeOptions" :min-zoom="0.2" :max-zoom="8" :pan-on-drag="handMode ? true : [1, 2]" :selection-mode="SelectionMode.Partial" selection-on-drag :snap-to-grid="snapEnabled" :snap-grid="[16, 16]" :delete-key-code="null" :zoom-on-double-click="false" :zoom-on-scroll="false" pan-on-scroll zoom-activation-key-code="Control" :nodes-draggable="canEdit" :nodes-connectable="canEdit" :connect-on-click="false" :is-valid-connection="(connection) => validConnection(connection, nodes, edges)" :class="{ 'edges-hidden': !showEdges }" @connect="connect" @connect-start="connectStart" @connect-end="connectEnd" @edge-click="({ event, edge }) => showEdgeDisconnect(event, edge.id)" @move-end="({ flowTransform }) => viewport = flowTransform" @pane-click="paneClick">
+      <VueFlow v-model:nodes="nodes" v-model:edges="edges" id="creative-canvas" :node-types="nodeTypes" :default-edge-options="defaultEdgeOptions" :min-zoom="0.2" :max-zoom="8" :pan-on-drag="handMode ? true : [1, 2]" :selection-mode="SelectionMode.Partial" :selection-key-code="!handMode" :select-nodes-on-drag="!handMode" :snap-to-grid="snapEnabled" :snap-grid="[16, 16]" :delete-key-code="null" :zoom-on-double-click="false" :zoom-on-scroll="false" pan-on-scroll zoom-activation-key-code="Control" :nodes-draggable="canEdit" :nodes-connectable="canEdit" :connect-on-click="false" :is-valid-connection="(connection) => validConnection(connection, nodes, edges)" :class="{ 'edges-hidden': !showEdges }" @connect="connect" @connect-start="connectStart" @connect-end="connectEnd" @edge-click="({ event, edge }) => showEdgeDisconnect(event, edge.id)" @move-end="({ flowTransform }) => viewport = flowTransform" @pane-click="paneClick">
         <Background :gap="16" pattern-color="var(--color-border)" />
         <MiniMap v-if="showMap && nodes.length" class="canvas-map" pannable zoomable :width="180" :height="120" />
       </VueFlow>
@@ -775,7 +919,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
         </template>
         <ElButton v-if="!ready" type="primary" :disabled="loading" @click="newBoard">新建画布</ElButton>
       </div>
-      <footer class="canvas-status"><span>{{ nodes.length }} 个节点 · {{ edges.length }} 条连线</span><span v-if="selectedCount">已选 {{ selectedCount }} 个节点</span></footer>
+      <footer class="canvas-status"><span>{{ nodeCount }} 个节点 · {{ edges.length }} 条连线</span><span v-if="selectedCount">已选 {{ selectedCount }} 个节点</span></footer>
       <div class="canvas-controls canvas-controls-left" aria-label="画布控制">
         <el-tooltip content="素材库" placement="top" :show-after="400" :hide-after="0" :enterable="false">
           <ElButton text aria-label="素材库" @click="pick()"><Folders :size="18" /></ElButton>
@@ -824,6 +968,12 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
         <el-tooltip content="添加节点" placement="top" :show-after="400" :hide-after="0" :enterable="false">
           <ElButton text aria-label="添加节点" @click="openCenterNodeMenu"><PlusIcon :size="18" /></ElButton>
         </el-tooltip>
+        <el-tooltip v-if="canGroup" content="将选中节点打组" placement="top" :show-after="400" :hide-after="0" :enterable="false">
+          <ElButton text aria-label="打组" @click="groupSelection">打组</ElButton>
+        </el-tooltip>
+        <el-tooltip v-if="canUngroup" content="取消选中节点所在的组" placement="top" :show-after="400" :hide-after="0" :enterable="false">
+          <ElButton text aria-label="取消打组" @click="ungroupSelection">取消打组</ElButton>
+        </el-tooltip>
         <el-tooltip :content="handMode ? '切换到移动工具' : '切换到抓手工具'" placement="top" :show-after="400" :hide-after="0" :enterable="false">
           <ElButton text :type="handMode ? 'primary' : undefined" aria-label="移动工具" @click="handMode = !handMode"><component :is="handMode ? Hand : MousePointer2" :size="18" /></ElButton>
         </el-tooltip>
@@ -839,8 +989,13 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
       </button>
     </div>
     <div v-if="menu" class="canvas-menu" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" @mouseleave="menu = undefined">
-      <button @click="pick(); menu = undefined">打开资产库</button>
-      <button @click="fileInput?.click(); menu = undefined">上传素材</button>
+      <button @click="pick(undefined, menu?.position); menu = undefined">打开资产库</button>
+      <button @click="openUpload(menu?.position); menu = undefined">上传素材</button>
+      <template v-if="canGroup || canUngroup">
+        <span class="canvas-menu-divider" />
+        <button v-if="canGroup" @click="groupSelection">打组</button>
+        <button v-if="canUngroup" @click="ungroupSelection">取消打组</button>
+      </template>
       <span class="canvas-menu-divider" />
       <button v-for="kind in nodeKinds" :key="kind.type" @click="addNode(kind.type, menu?.position)">{{ kind.label }}</button>
     </div>

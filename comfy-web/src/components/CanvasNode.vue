@@ -3,7 +3,7 @@ import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow, type NodeProps } from '@vue-flow/core'
 import { Box, CircleDashed, CircleDot, FileText, Image, Video, Loader2, Play } from '@lucide/vue'
 import { ElButton, ElInput, ElSelect, ElOption, ElInputNumber, ElSwitch, ElCard, ElDropdown, ElDropdownMenu, ElDropdownItem, ElSlider } from 'element-plus'
-import { DIRECTOR_NODE, canvasActionsKey, canvasReferences, type CanvasAsset, type CanvasNodeData } from '../services/canvasGraph'
+import { DEPTH_NODE_DEFAULTS, DIRECTOR_NODE, canvasActionsKey, canvasReferences, type CanvasAsset, type CanvasNodeData } from '../services/canvasGraph'
 import mediaReferenceInput from './mediaReferenceInput.vue'
 import ChatSkillPicker from './ChatSkillPicker.vue'
 import SegmentedControl from './SegmentedControl.vue'
@@ -14,6 +14,13 @@ const props = defineProps<NodeProps<CanvasNodeData>>()
 const actions = inject(canvasActionsKey)!
 const { updateNodeInternals, viewport, connectionLookup, findNode, getNodes, getEdges } = useVueFlow()
 const references = computed(() => canvasReferences(getNodes.value, actions.assets.value, getEdges.value, props.id))
+
+// 只有当前节点是唯一选中的生成节点时才显示参数面板
+const isParameterNode = computed(() => {
+  const selected = getNodes.value.filter(n => n.selected && n.type !== GROUP_NODE)
+  if (selected.length !== 1) return false
+  return selected[0]?.id === props.id
+})
 
 const generating = computed(() => props.type.includes('Generation'))
 const isDepth = computed(() => props.type === 'remote-depthNode')
@@ -28,6 +35,19 @@ const selectedModel = computed(() => models.value.find(model => String(model.id)
 const parameterFields = computed(() => (selectedModel.value?.parameters?.fields ?? []).filter(field => !['aspect_ratio', 'ratio', 'size'].includes(field.key)))
 const aspectRatios = computed(() => isVideo.value ? VIDEO_ASPECT_RATIOS : IMAGE_ASPECT_RATIOS)
 const aspectRatio = computed(() => String(parameterValue('aspect_ratio', isVideo.value ? '16:9' : '1:1')))
+const depthModels = [
+  { value: 'vits', label: 'ViT-S' },
+  { value: 'vitb', label: 'ViT-B' },
+  { value: 'vitl', label: 'ViT-L' },
+]
+const depthLayouts = [
+  { value: 'true', label: '仅深度图' },
+  { value: 'false', label: '原画与深度图并排' },
+]
+const depthColors = [
+  { value: 'false', label: '彩色' },
+  { value: 'true', label: '灰度' },
+]
 const skills = ref<ChatSkill[]>([])
 const selectedSkillId = ref('')
 const skillsLoading = ref(false)
@@ -272,7 +292,7 @@ function handleCommand(command: string) {
         <CircleDashed class="handle-icon dashed-icon" :size="18" aria-hidden="true" />
       </Handle>
     </template>
-    <section v-if="generating && selected" class="node-settings nodrag nopan nowheel" @keydown.stop @dblclick.stop>
+    <section v-if="generating && isParameterNode" class="node-settings nodrag nopan nowheel" @keydown.stop @dblclick.stop>
       <mediaReferenceInput v-model="data.prompt" :items="references" :disabled="busy" />
       <div class="prompt-tools">
         <ChatSkillPicker v-model="selectedSkillId" :skills="skills" :loading="skillsLoading" :error="skillsError" :disabled="busy" @refresh="loadSkills" />
@@ -293,8 +313,24 @@ function handleCommand(command: string) {
       </div>
       <ElButton class="generate-button" :loading="busy" :disabled="!data.model" @click="actions.run(id)">{{ busy ? '正在生成' : isVideo ? '生成视频' : '生成图片' }}</ElButton>
     </section>
-    <section v-if="isDepth && selected" class="node-settings nodrag nopan nowheel" @keydown.stop @dblclick.stop>
-      <p class="depth-description">Video Depth Anything · ViT-S</p>
+    <section v-if="isDepth && isParameterNode" class="node-settings nodrag nopan nowheel" @keydown.stop @dblclick.stop>
+      <div class="settings-grid">
+        <div class="ratio-field">
+          <span>深度模型</span>
+          <SegmentedControl :model-value="String(parameterValue('model_name', DEPTH_NODE_DEFAULTS.model_name))" :options="depthModels"
+            :disabled="busy" label="深度模型" @update:model-value="setParameter('model_name', $event)" />
+        </div>
+        <div class="ratio-field">
+          <span>输出画面</span>
+          <SegmentedControl :model-value="String(parameterValue('pred_only', DEPTH_NODE_DEFAULTS.pred_only))" :options="depthLayouts"
+            :disabled="busy" label="输出画面" @update:model-value="setParameter('pred_only', $event === 'true')" />
+        </div>
+        <div class="ratio-field">
+          <span>深度图配色</span>
+          <SegmentedControl :model-value="String(parameterValue('grayscale', DEPTH_NODE_DEFAULTS.grayscale))" :options="depthColors"
+            :disabled="busy" label="深度图配色" @update:model-value="setParameter('grayscale', $event === 'true')" />
+        </div>
+      </div>
       <ElButton class="generate-button" :loading="busy" :disabled="!hasVideoInput" @click="actions.run(id)">{{ busy ? '正在处理' : '生成深度图' }}</ElButton>
     </section>
   </article>
@@ -308,7 +344,6 @@ function handleCommand(command: string) {
   text-align: left;
 }
 
-.depth-description { margin: 0 0 10px; color: var(--color-muted); font-size: 12px; }
 .canvas-node.selected { z-index: 2; }
 
 .node-header {

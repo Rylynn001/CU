@@ -5,8 +5,11 @@ import type { ApiModel } from '../api/apiService'
 
 export type CanvasParameterValue = string | number | boolean
 
+export const DEPTH_NODE_DEFAULTS = { model_name: 'vits', pred_only: true, grayscale: false }
+
 export type MediaType = 'IMAGE' | 'VIDEO' | 'STRING'
 export const DIRECTOR_NODE = 'remote-director3dNode'
+export const GROUP_NODE = 'canvas-group'
 export interface CanvasHandle {
   id: string
   type: 'source' | 'target'
@@ -38,6 +41,16 @@ export interface CanvasNode {
   position: { x: number; y: number }
   data: CanvasNodeData
   selected?: boolean
+  parentNode?: string
+  extent?: 'parent'
+  width?: number
+  height?: number
+  zIndex?: number
+  selectable?: boolean
+  draggable?: boolean
+  connectable?: boolean
+  focusable?: boolean
+  deletable?: boolean
 }
 export interface CanvasEdge {
   id: string
@@ -102,13 +115,14 @@ export const nodeKinds = [
 export function makeNode(type: string, position: { x: number; y: number }): CanvasNode {
   const kind = nodeKinds.find(item => item.type === type) ?? nodeKinds[0]
   const generating = type.includes('Generation')
+  const isDepth = type === 'remote-depthNode'
   const handles: CanvasHandle[] = []
   if (generating) handles.push({ id: 'in', type: 'target', dataType: kind.output === 'IMAGE' ? ['IMAGE', 'STRING'] : ['IMAGE', 'VIDEO', 'STRING'], label: '参考素材、文本输入' })
-  if (type === 'remote-depthNode') handles.push({ id: 'in', type: 'target', dataType: 'VIDEO', label: '输入视频' })
+  if (isDepth) handles.push({ id: 'in', type: 'target', dataType: 'VIDEO', label: '输入视频' })
   if (kind.output) handles.push({ id: kind.output === 'STRING' ? 'text' : kind.output.toLowerCase(), type: 'source', dataType: kind.output, label: `${kind.label}输出` })
   return {
     id: generateNodeId(), type, position,
-    data: { label: kind.label, prompt: '', model: '', parameters: {}, handles, outputs: {} },
+    data: { label: kind.label, prompt: '', model: '', parameters: isDepth ? { ...DEPTH_NODE_DEFAULTS } : {}, handles, outputs: {} },
   }
 }
 

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import { computed, markRaw, reactive, ref } from 'vue'
-import { makeNode, nodeKinds, validConnection } from '../src/services/canvasGraph.ts'
+import { DEPTH_NODE_DEFAULTS, makeNode, nodeKinds, validConnection } from '../src/services/canvasGraph.ts'
 import { normalizeAspectRatioParameters } from '../src/constants/aspectRatios.ts'
 
 // 直接执行组件的脚本，隔离接口和挂载副作用，避免把处理逻辑复制到测试里。
@@ -26,11 +26,12 @@ function canvasSetup() {
   const noop = () => {}
   const setup = loadSetup('../src/views/Canvas.vue', {
     computed, markRaw, reactive, ref, makeNode, nodeKinds, validConnection, window, normalizeAspectRatioParameters,
+    DEPTH_NODE_DEFAULTS,
     useVueFlow: () => flow, CanvasNodeComponent: {}, canvasActionsKey: Symbol(),
     useRouter: () => ({}),
     subscribeCanvasTasks: () => () => {},
     watch: noop, provide: noop, onMounted: noop, onBeforeUnmount: noop, onBeforeRouteLeave: noop,
-  }, ['connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'syncModelParameters'])
+  }, ['connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'normalizeNode', 'syncModelParameters'])
   setup.ready.value = true
   setup.nodes.value.push(makeNode('remote-imageGenerationNode', { x: 0, y: 0 }))
   return { ...setup, flow, window }
@@ -74,6 +75,18 @@ test('画布历史和模型切换保留所选比例，清理旧尺寸字段', ()
   assert.deepEqual(node.data.parameters, { aspect_ratio: '3:2', quality: 'high' })
   canvas.syncModelParameters(node, { parameters: { fields: [{ key: 'size', default: 'auto' }, { key: 'image_size', default: '2K' }] } })
   assert.deepEqual(node.data.parameters, { aspect_ratio: '3:2', image_size: '2K' })
+})
+
+test('打开画布时为旧深度图节点补齐默认值，并保留已保存的选项', () => {
+  const { normalizeNode } = canvasSetup()
+  const node = makeNode('remote-depthNode', { x: 0, y: 0 })
+  node.data.parameters = {}
+  normalizeNode(node)
+  assert.deepEqual(node.data.parameters, { model_name: 'vits', pred_only: true, grayscale: false })
+
+  node.data.parameters = { model_name: 'vitl', pred_only: false, grayscale: true }
+  normalizeNode(node)
+  assert.deepEqual(node.data.parameters, { model_name: 'vitl', pred_only: false, grayscale: true })
 })
 
 test('图片和视频节点未选技能时禁止优化，反推允许空提示词', async () => {

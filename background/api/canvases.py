@@ -74,6 +74,9 @@ class CanvasGeneration(BaseModel):
 
 class CanvasDepthRequest(BaseModel):
     input_asset_id: int
+    model_name: Literal['vits', 'vitb', 'vitl'] = 'vits'
+    pred_only: bool = True
+    grayscale: bool = False
 
 
 def serialize(row):
@@ -171,12 +174,13 @@ async def submit_depth_node(canvas_id: int, node_id: str, req: CanvasDepthReques
             response = await client.post(
                 f"{settings.DEPTH_ANYTHING_BASE_URL.rstrip('/')}/api/v1/jobs",
                 json={
-                    'model_name': 'vits',
+                    'model_name': req.model_name,
                     'input_asset': str(input_path),
                     'output_dir': '.',
                     'input_size': 518,
                     'max_res': 640,
-                    'fp32': False,
+                    'pred_only': req.pred_only,
+                    'grayscale': req.grayscale,
                 },
             )
         response.raise_for_status()
