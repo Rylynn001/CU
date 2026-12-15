@@ -3,6 +3,8 @@ import json
 import math
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urljoin
+from uuid import uuid4
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
@@ -74,9 +76,9 @@ class CanvasGeneration(BaseModel):
 
 class CanvasDepthRequest(BaseModel):
     input_asset_id: int
-    model_name: Literal['vits', 'vitb', 'vitl'] = 'vits'
-    pred_only: bool = True
-    grayscale: bool = False
+    process_res: int = Field(default=504, ge=112, le=1008)
+    frame_stride: int = Field(default=1, ge=1, le=300)
+    max_frames: int = Field(default=300, ge=1, le=3000)
 
 
 def serialize(row):
@@ -151,84 +153,72 @@ async def generate_node(canvas_id: int, node_id: str, req: CanvasGeneration, use
         raise HTTPException(400, str(error)) from error
 
 
-@router.post('/canvases/{canvas_id}/nodes/{node_id}/depth', status_code=202)
-async def submit_depth_node(canvas_id: int, node_id: str, req: CanvasDepthRequest, user: dict = Depends(get_current_user)):
+@router.post('/canvases/{canvas_id}/nodes/{node_id}/depth')
+def generate_depth_node(canvas_id: int, node_id: str, req: CanvasDepthRequest, user: dict = Depends(get_current_user)):
     row = serialize(require_canvas(canvas_id, user))
     node = next((node for node in row['document']['nodes'] if node['id'] == node_id), None)
     if not node or node['type'] != 'remote-depthNode':
         raise HTTPException(404, '深度图节点不存在')
-    if not settings.DEPTH_ANYTHING_BASE_URL:
-        raise HTTPException(503, '尚未配置 DEPTH_ANYTHING_BASE_URL')
+    if not settings.DEPTH_V3_BASE_URL:
+        raise HTTPException(503, '尚未配置深度图服务地址')
 
     asset = asset_repo.get_user_asset_by_id(req.input_asset_id, user['user_id'])
-    if not asset or asset.get('asset_type') != 'video':
-        raise HTTPException(400, '请选择当前用户的视频素材')
+    if not asset or asset.get('asset_type') not in ('picture', 'video'):
+        raise HTTPException(400, '请选择当前用户的图片或视频素材')
     input_path = Path(asset['location'])
     if not input_path.is_absolute():
         input_path = Path(settings.OUTPUT_DIR) / input_path.name
     if not input_path.is_file():
-        raise HTTPException(404, '输入视频文件不存在')
+        raise HTTPException(404, '输入素材文件不存在')
 
+    asset_type = asset['asset_type']
+    is_video = asset_type == 'video'
+    endpoint = '/depth-video' if is_video else '/depth'
+    result_name = 'depth_preview.mp4' if is_video else 'depth.png'
+    form = {'process_res': req.process_res}
+    if is_video:
+        form.update(frame_stride=req.frame_stride, max_frames=req.max_frames)
+    base_url = settings.DEPTH_V3_BASE_URL.rstrip('/')
+    output_path = Path(settings.OUTPUT_DIR) / f'depth_{uuid4().hex}{Path(result_name).suffix}'
+    temporary_path = output_path.with_suffix('.part')
+    asset_id = None
     try:
-        async with httpx.AsyncClient(timeout=300) as client:
-            response = await client.post(
-                f"{settings.DEPTH_ANYTHING_BASE_URL.rstrip('/')}/api/v1/jobs",
-                json={
-                    'model_name': req.model_name,
-                    'input_asset': str(input_path),
-                    'output_dir': '.',
-                    'input_size': 518,
-                    'max_res': 640,
-                    'pred_only': req.pred_only,
-                    'grayscale': req.grayscale,
-                },
-            )
-        response.raise_for_status()
-    except httpx.HTTPStatusError as error:
-        detail = error.response.text[:500]
-        raise HTTPException(502, f'深度图服务返回 HTTP {error.response.status_code}: {detail}') from error
-    except (OSError, httpx.HTTPError) as error:
-        raise HTTPException(502, '深度图服务暂不可用或提交失败') from error
-
-    return {'job_id': response.json()['job_id'], 'status': 'queued'}
-
-
-@router.get('/canvases/{canvas_id}/nodes/{node_id}/depth/{job_id}')
-async def get_depth_node(canvas_id: int, node_id: str, job_id: str, user: dict = Depends(get_current_user)):
-    row = serialize(require_canvas(canvas_id, user))
-    node = next((node for node in row['document']['nodes'] if node['id'] == node_id), None)
-    task = node.get('data', {}).get('task', {}) if node else {}
-    if not node or node['type'] != 'remote-depthNode' or task.get('depthJobId') != job_id:
-        raise HTTPException(404, '深度图任务不存在')
-    if not settings.DEPTH_ANYTHING_BASE_URL:
-        raise HTTPException(503, '尚未配置 DEPTH_ANYTHING_BASE_URL')
-
-    base_url = settings.DEPTH_ANYTHING_BASE_URL.rstrip('/')
-    try:
-        async with httpx.AsyncClient(timeout=60) as client:
-            response = await client.get(f'{base_url}/api/v1/jobs/{job_id}')
-            if response.status_code == 404:
-                return {'status': 'failed', 'error': '推理服务中的任务已失效，请重新运行'}
+        with httpx.Client(timeout=httpx.Timeout(60, connect=10, read=1800), trust_env=False) as client:
+            with input_path.open('rb') as input_file:
+                response = client.post(f'{base_url}{endpoint}', data=form, files={'file': (input_path.name, input_file)})
             response.raise_for_status()
-            remote_job = response.json()
-            if remote_job['status'] != 'completed':
-                return {'status': remote_job['status'], 'error': remote_job.get('error')}
+            try:
+                result_url = response.json()['files'][result_name]
+                if not isinstance(result_url, str) or not result_url.strip():
+                    raise ValueError('缺少文件地址')
+                download_url = urljoin(f'{base_url}/', result_url)
+            except (KeyError, TypeError, ValueError) as error:
+                raise HTTPException(502, f'深度图服务未返回有效的 {result_name} 下载地址') from error
 
-            output_path = Path(settings.OUTPUT_DIR) / f'depth_{job_id}.mp4'
-            asset = asset_repo.get_user_asset_by_location(str(output_path), user['user_id'])
-            if not asset:
-                async with client.stream('GET', f"{base_url}{remote_job['result_url']}") as result:
-                    result.raise_for_status()
-                    with output_path.open('wb') as output_file:
-                        async for chunk in result.aiter_bytes():
-                            output_file.write(chunk)
-                asset_id = asset_repo.save_output_asset(str(output_path), user['user_id'], 'video')
-            else:
-                asset_id = asset['id']
-    except (OSError, httpx.HTTPError, KeyError) as error:
-        raise HTTPException(502, '获取深度图结果失败') from error
+            with client.stream('GET', download_url, timeout=60) as result:
+                result.raise_for_status()
+                with temporary_path.open('wb') as output_file:
+                    for chunk in result.iter_bytes():
+                        output_file.write(chunk)
+            if not temporary_path.stat().st_size:
+                raise HTTPException(502, '深度图结果文件为空')
+        temporary_path.replace(output_path)
+        asset_id = asset_repo.save_output_asset(str(output_path), user['user_id'], asset_type)
+    except httpx.TimeoutException as error:
+        raise HTTPException(504, '深度图服务响应超时，请重试') from error
+    except httpx.HTTPStatusError as error:
+        action = '下载文件' if error.request.method == 'GET' else '处理素材'
+        raise HTTPException(502, f'深度图服务{action}失败（HTTP {error.response.status_code}）') from error
+    except (httpx.HTTPError, httpx.InvalidURL) as error:
+        raise HTTPException(502, '无法连接深度图服务或下载结果文件') from error
+    except OSError as error:
+        raise HTTPException(500, '读取输入素材或保存深度图文件失败') from error
+    finally:
+        temporary_path.unlink(missing_ok=True)
+        if asset_id is None:
+            output_path.unlink(missing_ok=True)
 
-    return {'status': 'completed', 'asset_id': asset_id}
+    return {'asset_id': asset_id, 'asset_type': asset_type, 'url': f'/api/api-proxy/output/{output_path.name}'}
 
 
 @router.delete('/canvases/{canvas_id}')

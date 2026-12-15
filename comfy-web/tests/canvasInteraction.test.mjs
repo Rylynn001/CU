@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import { computed, markRaw, reactive, ref } from 'vue'
-import { DEPTH_NODE_DEFAULTS, makeNode, nodeKinds, validConnection } from '../src/services/canvasGraph.ts'
+import { DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, collectInputs, makeNode, nodeKinds, validConnection } from '../src/services/canvasGraph.ts'
 import { normalizeAspectRatioParameters } from '../src/constants/aspectRatios.ts'
 
 // 直接执行组件的脚本，隔离接口和挂载副作用，避免把处理逻辑复制到测试里。
@@ -16,7 +16,7 @@ function loadSetup(path, bindings, names) {
   return new Function(...Object.keys(bindings), `${outputText}\nreturn { ${names.join(', ')} }`)(...Object.values(bindings))
 }
 
-function canvasSetup() {
+function canvasSetup(extra = {}) {
   const flow = { connectionStatus: ref(null), screenToFlowCoordinate: point => point }
   const pane = { closest: selector => selector === '.vue-flow__pane' ? pane : null }
   const window = { document: {
@@ -26,12 +26,13 @@ function canvasSetup() {
   const noop = () => {}
   const setup = loadSetup('../src/views/Canvas.vue', {
     computed, markRaw, reactive, ref, makeNode, nodeKinds, validConnection, window, normalizeAspectRatioParameters,
-    DEPTH_NODE_DEFAULTS,
-    useVueFlow: () => flow, CanvasNodeComponent: {}, canvasActionsKey: Symbol(),
+    DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, collectInputs,
+    useVueFlow: () => flow, CanvasNodeComponent: {}, CanvasGroupNode: {}, canvasActionsKey: Symbol(),
     useRouter: () => ({}),
     subscribeCanvasTasks: () => () => {},
     watch: noop, provide: noop, onMounted: noop, onBeforeUnmount: noop, onBeforeRouteLeave: noop,
-  }, ['connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'normalizeNode', 'syncModelParameters'])
+    ...extra,
+  }, ['connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'normalizeNode', 'syncModelParameters', 'run', 'assets', 'activeId', 'submitting'])
   setup.ready.value = true
   setup.nodes.value.push(makeNode('remote-imageGenerationNode', { x: 0, y: 0 }))
   return { ...setup, flow, window }
@@ -77,16 +78,47 @@ test('画布历史和模型切换保留所选比例，清理旧尺寸字段', ()
   assert.deepEqual(node.data.parameters, { aspect_ratio: '3:2', image_size: '2K' })
 })
 
-test('打开画布时为旧深度图节点补齐默认值，并保留已保存的选项', () => {
+test('打开旧画布时移除深度图轮询状态，保留旧视频输出并补齐 DV3 参数', () => {
   const { normalizeNode } = canvasSetup()
   const node = makeNode('remote-depthNode', { x: 0, y: 0 })
-  node.data.parameters = {}
+  node.data.parameters = { model_name: 'vitl', pred_only: false, grayscale: true, process_res: 700 }
+  node.data.handles = [{ id: 'video', type: 'source', dataType: 'VIDEO' }]
+  node.data.task = { taskId: 'old-job', historyId: 0, state: 'pending' }
+  node.data.outputs.video = { dataType: 'VIDEO', value: { assetIds: [42] } }
   normalizeNode(node)
-  assert.deepEqual(node.data.parameters, { model_name: 'vits', pred_only: true, grayscale: false })
+  assert.deepEqual(node.data.parameters, { process_res: 700, frame_stride: 1, max_frames: 300 })
+  assert.deepEqual(node.data.handles.map(handle => handle.id), ['in', 'image', 'video'])
+  assert.equal(node.data.task, undefined)
+  assert.deepEqual(node.data.outputs.video.value.assetIds, [42])
+})
 
-  node.data.parameters = { model_name: 'vitl', pred_only: false, grayscale: true }
-  normalizeNode(node)
-  assert.deepEqual(node.data.parameters, { model_name: 'vitl', pred_only: false, grayscale: true })
+test('深度图同步请求只发送相应参数，等待期间禁用生成并把结果保存到对应端口', async () => {
+  for (const type of ['image', 'video']) {
+    const calls = []
+    let complete
+    const result = new Promise(resolve => { complete = resolve })
+    const setup = canvasSetup({
+      generateCanvasDepth: (...args) => { calls.push(args); return result },
+      saveCanvas: async (_id, payload) => ({ document: payload.document }),
+      ElMessage: { success: () => {}, error: error => assert.fail(error) },
+    })
+    const node = makeNode('remote-depthNode', { x: 0, y: 0 })
+    node.data.inputAssetIds = [9]
+    setup.nodes.value.push(node)
+    setup.assets.value[9] = { id: 9, type, url: '/input' }
+    setup.activeId.value = 1
+    const running = setup.run(node.id)
+    assert.equal(setup.submitting.has(node.id), true)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(calls, [[1, node.id, {
+      input_asset_id: 9, process_res: 504, ...(type === 'video' ? { frame_stride: 1, max_frames: 300 } : {}),
+    }]])
+    complete({ asset_id: 42, asset_type: type === 'video' ? 'video' : 'picture', url: '/result' })
+    await running
+    assert.equal(setup.submitting.has(node.id), false)
+    assert.equal(node.data.task, undefined)
+    assert.deepEqual(node.data.outputs, { [type]: { dataType: type.toUpperCase(), value: { assetIds: [42] } } })
+  }
 })
 
 test('图片和视频节点未选技能时禁止优化，反推允许空提示词', async () => {

@@ -15,8 +15,8 @@ import MediaViewer from '../components/MediaViewer.vue'
 import AiChatPanel from '../components/AiChatPanel.vue'
 import CanvasDirector from '../components/CanvasDirector.vue'
 import AiBlobWarpAvatar from '../components/AiBlobWarpAvatar.vue'
-import { authFetch, createCanvas, deleteCanvas, getApiModels, getCanvas, listCanvases, renameCanvas, saveCanvas, uploadInputImage, type ApiModel, type CanvasSummary, type CanvasDocument } from '../api/apiService'
-import { DEPTH_NODE_DEFAULTS, DIRECTOR_NODE, GROUP_NODE, canvasActionsKey, canvasReferences, collectInputs, makeNode, nodeKinds, validConnection, type CanvasAsset, type CanvasNode, type CanvasEdge, type CanvasParameterValue, type PromptOptimizationTarget } from '../services/canvasGraph'
+import { authFetch, createCanvas, deleteCanvas, generateCanvasDepth, getApiModels, getCanvas, listCanvases, renameCanvas, saveCanvas, uploadInputImage, type ApiModel, type CanvasSummary, type CanvasDocument } from '../api/apiService'
+import { DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, canvasActionsKey, canvasReferences, collectInputs, makeNode, nodeKinds, validConnection, type CanvasAsset, type CanvasNode, type CanvasEdge, type CanvasParameterValue, type PromptOptimizationTarget } from '../services/canvasGraph'
 import { arrangeCanvas } from '../services/arrangeCanvas'
 import { forgetCanvasTasks, refreshCanvasTasks, setActiveCanvas, subscribeCanvasTasks, trackCanvasTasks } from '../services/canvasTaskMonitor'
 import '@vue-flow/core/dist/style.css'
@@ -203,7 +203,14 @@ function syncModelParameters(node: CanvasNode, model?: ApiModel) {
 function normalizeNode(node: CanvasNode) {
   if (node.type === GROUP_NODE) return
   if (node.type === 'remote-depthNode') {
-    node.data.parameters = { ...DEPTH_NODE_DEFAULTS, ...node.data.parameters }
+    const previous = node.data.parameters
+    node.data.parameters = {
+      process_res: previous?.process_res ?? DEPTH_NODE_DEFAULTS.process_res,
+      frame_stride: previous?.frame_stride ?? DEPTH_NODE_DEFAULTS.frame_stride,
+      max_frames: previous?.max_frames ?? DEPTH_NODE_DEFAULTS.max_frames,
+    }
+    node.data.handles = DEPTH_NODE_HANDLES.map(handle => ({ ...handle }))
+    delete node.data.task
     return
   }
   if (node.type === DIRECTOR_NODE) return
@@ -254,7 +261,10 @@ watch(snapshot, () => {
 })
 
 async function hydrateAssets() {
-  const ids = [...new Set(nodes.value.flatMap(node => Object.values(node.data!.outputs).flatMap(output => typeof output.value === 'string' ? [] : output.value.assetIds)))]
+  const ids = [...new Set(nodes.value.flatMap(node => [
+    ...(node.type === 'remote-depthNode' ? node.data.inputAssetIds ?? [] : []),
+    ...Object.values(node.data.outputs).flatMap(output => typeof output.value === 'string' ? [] : output.value.assetIds),
+  ]))]
   if (!ids.length) return
   const response = await authFetch('/api/api-proxy/assets/by-ids', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) })
   if (!response.ok) throw new Error('素材预览加载失败，可重新打开画布重试')
@@ -648,9 +658,7 @@ function applyAssets(selected: Array<{ id: number; location: string; asset_type?
   for (const [index, asset] of selected.entries()) {
     const video = asset.asset_type === 'video'
     if (target?.type === 'remote-depthNode') {
-      if (!video) { ElMessage.warning('深度图节点仅支持视频素材'); continue }
-      target.data.inputAssetIds = [...new Set([...(target.data.inputAssetIds ?? []), asset.id])]
-      assets.value[asset.id] = { id: asset.id, type: 'video', url: `/api/api-proxy/output/${encodeURIComponent(asset.location.split(/[/\\\\]/).pop()!)}` }
+      target.data.inputAssetIds = [asset.id]
       continue
     }
     if (target && (target.type === 'remote-videoNode') !== video) { ElMessage.warning('素材类型与节点不匹配'); continue }
@@ -661,6 +669,7 @@ function applyAssets(selected: Array<{ id: number; location: string; asset_type?
     const port = video ? 'video' : 'image'
     node.data!.outputs[port] = { dataType: video ? 'VIDEO' : 'IMAGE', value: { assetIds: [asset.id] } }
   }
+  if (!fromDirector) pickerNode.value = undefined
   pickerPosition.value = undefined
   void hydrateAssets().catch(error => ElMessage.warning(message(error)))
 }
@@ -725,24 +734,26 @@ async function run(id: string) {
     const data = node.data!
     const input = collectInputs(id, nodes.value, edges.value)
     if (node.type === 'remote-depthNode') {
-      const inputAssetId = [...input.assetIds, ...(data.inputAssetIds ?? [])]
-        .find(assetId => assets.value[assetId]?.type === 'video')
-      if (!inputAssetId) throw new Error('请连接视频节点或从素材库选择视频')
+      const inputAssetId = input.assetIds[0] ?? data.inputAssetIds?.[0]
+      const asset = inputAssetId ? assets.value[inputAssetId] : undefined
+      if (!asset) throw new Error('请连接图片或视频节点，或从素材库选择素材')
+      const parameters = { ...DEPTH_NODE_DEFAULTS, ...data.parameters }
+      const canvasId = activeId.value!
       await persist()
-      const response = await authFetch(`/api/api-proxy/canvases/${activeId.value}/nodes/${encodeURIComponent(id)}/depth`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          input_asset_id: inputAssetId,
-          model_name: data.parameters?.model_name ?? DEPTH_NODE_DEFAULTS.model_name,
-          pred_only: data.parameters?.pred_only ?? DEPTH_NODE_DEFAULTS.pred_only,
-          grayscale: data.parameters?.grayscale ?? DEPTH_NODE_DEFAULTS.grayscale,
-        }),
+      const result = await generateCanvasDepth(canvasId, id, {
+        input_asset_id: asset.id,
+        process_res: Number(parameters.process_res),
+        ...(asset.type === 'video' ? { frame_stride: Number(parameters.frame_stride), max_frames: Number(parameters.max_frames) } : {}),
       })
-      const result = await response.json()
-      if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : '深度图任务提交失败')
-      data.task = { taskId: result.job_id, historyId: 0, depthJobId: result.job_id, state: 'pending' }
-      trackCanvasTasks(activeId.value!, name.value, nodes.value)
+      const current = nodes.value.find(item => item.id === id)
+      if (!current || activeId.value !== canvasId || disposed) return
+      const type = result.asset_type === 'video' ? 'video' : 'image'
+      assets.value[result.asset_id] = { id: result.asset_id, type, url: result.url }
+      current.data.outputs = {
+        [type]: { dataType: type === 'video' ? 'VIDEO' : 'IMAGE', value: { assetIds: [result.asset_id] } },
+      }
       await persist()
+      ElMessage.success('深度图已生成')
       return
     }
     const prompt = [...input.texts, data.prompt].filter(Boolean).join('\n').trim()
@@ -761,7 +772,10 @@ async function run(id: string) {
     // 先保存任务归属，离开页面后也能通过历史记录恢复结果。
     await persist()
     void syncGenerationNodes(activeId.value)
-  } catch (error) { ElMessage.error(message(error)); void syncGenerationNodes(activeId.value) }
+  } catch (error) {
+    ElMessage.error(message(error))
+    if (node.type !== 'remote-depthNode') void syncGenerationNodes(activeId.value)
+  }
   finally { submitting.delete(id) }
 }
 
@@ -773,7 +787,7 @@ function mergeGenerationNodes(incoming: CanvasNode[], incomingEdges: CanvasEdge[
     if (!local) {
       // 已加载后被用户删除的节点不再补回；只补入助手新建的节点。
       if (!known.has(serverNode.id)) { nodes.value.push(serverNode); added.push(serverNode.id) }
-    } else if (serverNode.data.executionId || serverNode.data.task?.depthJobId) {
+    } else if (serverNode.data.executionId) {
       if (serverNode.data.executionId) local.data.executionId = serverNode.data.executionId
       if (serverNode.data.task) local.data.task = serverNode.data.task
       if (serverNode.data.task?.state === 'completed') local.data.outputs = serverNode.data.outputs
@@ -821,7 +835,7 @@ function keydown(event: KeyboardEvent) {
 
 function beforeUnload(event: BeforeUnloadEvent) { if (dirty.value || submitting.size || uploadBusy.value || chatBusy.value) { event.preventDefault(); event.returnValue = '' } }
 onBeforeRouteLeave(async () => {
-  if (submitting.size || uploadBusy.value || chatBusy.value) { ElMessage.warning('请等待任务提交或素材上传完成后再离开'); return false }
+  if (submitting.size || uploadBusy.value || chatBusy.value) { ElMessage.warning('当前操作完成后即可离开画布'); return false }
   try { await persist(); return true } catch (error) { ElMessage.error(message(error)); return false }
 })
 async function optimizePrompt(id: string, skillId: string) {

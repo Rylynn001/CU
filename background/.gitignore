@@ -28,5 +28,7 @@ htmlcov/
 # 日志
 *.log
 
-tests
+tests/*
+!tests/test_canvases.py
 docs
+tests

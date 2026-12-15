@@ -127,9 +127,19 @@ export async function saveCanvas(canvasId: number, payload: { name: string; docu
   return res.json()
 }
 
-export async function getCanvasDepthJob(canvasId: number, nodeId: string, jobId: string): Promise<{ status: string; asset_id?: number; error?: string }> {
-  const res = await authFetch(`${BASE}/canvases/${canvasId}/nodes/${encodeURIComponent(nodeId)}/depth/${encodeURIComponent(jobId)}`)
-  if (!res.ok) throw new Error(`深度图任务查询失败: ${res.status}`)
+export async function generateCanvasDepth(canvasId: number, nodeId: string, input: {
+  input_asset_id: number
+  process_res: number
+  frame_stride?: number
+  max_frames?: number
+}): Promise<{ asset_id: number; asset_type: 'picture' | 'video'; url: string }> {
+  const res = await authFetch(`${BASE}/canvases/${canvasId}/nodes/${encodeURIComponent(nodeId)}/depth`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  })
+  if (!res.ok) {
+    const result = await res.json().catch(() => null)
+    throw new Error(typeof result?.detail === 'string' ? result.detail : `深度图处理失败（HTTP ${res.status}）`)
+  }
   return res.json()
 }
 

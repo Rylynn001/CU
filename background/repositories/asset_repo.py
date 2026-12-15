@@ -95,11 +95,3 @@ def get_user_asset_by_id(asset_id: int, user_id: int):
         (asset_id, user_id),
         fetch_one=True,
     )
-
-
-def get_user_asset_by_location(location: str, user_id: int):
-    return execute_query(
-        'SELECT id FROM assets WHERE location = %s AND rfid = %s LIMIT 1',
-        (location, user_id),
-        fetch_one=True,
-    )

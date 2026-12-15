@@ -5,7 +5,12 @@ import type { ApiModel } from '../api/apiService'
 
 export type CanvasParameterValue = string | number | boolean
 
-export const DEPTH_NODE_DEFAULTS = { model_name: 'vits', pred_only: true, grayscale: false }
+export const DEPTH_NODE_DEFAULTS = { process_res: 504, frame_stride: 1, max_frames: 300 }
+export const DEPTH_NODE_HANDLES: CanvasHandle[] = [
+  { id: 'in', type: 'target', dataType: ['IMAGE', 'VIDEO'], label: '输入图片或视频' },
+  { id: 'image', type: 'source', dataType: 'IMAGE', label: '深度图片输出' },
+  { id: 'video', type: 'source', dataType: 'VIDEO', label: '深度视频输出' },
+]
 
 export type MediaType = 'IMAGE' | 'VIDEO' | 'STRING'
 export const DIRECTOR_NODE = 'remote-director3dNode'
@@ -33,7 +38,7 @@ export interface CanvasNodeData {
   n?: number
   handles: CanvasHandle[]
   outputs: Record<string, { dataType: MediaType; value: { assetIds: number[] } | string }>
-  task?: { taskId: string; historyId: number; depthJobId?: string; state: 'pending' | 'completed' | 'failed'; error?: string; warning?: string }
+  task?: { taskId: string; historyId: number; state: 'pending' | 'completed' | 'failed'; error?: string; warning?: string }
 }
 export interface CanvasNode {
   id: string
@@ -105,7 +110,7 @@ export function canvasReferences(nodes: CanvasNode[], assets: Record<number, Can
 export const nodeKinds = [
   { type: 'remote-imageGenerationNode', label: '图片生成', output: 'IMAGE' },
   { type: 'remote-videoGenerationNode', label: '视频生成', output: 'VIDEO' },
-  { type: 'remote-depthNode', label: '深度图', output: 'VIDEO' },
+  { type: 'remote-depthNode', label: '深度图', output: null },
   { type: 'remote-textNode', label: '文本', output: 'STRING' },
   { type: DIRECTOR_NODE, label: '3D导演台', output: null },
   { type: 'remote-imageNode', label: '图片素材', output: 'IMAGE' },
@@ -118,7 +123,7 @@ export function makeNode(type: string, position: { x: number; y: number }): Canv
   const isDepth = type === 'remote-depthNode'
   const handles: CanvasHandle[] = []
   if (generating) handles.push({ id: 'in', type: 'target', dataType: kind.output === 'IMAGE' ? ['IMAGE', 'STRING'] : ['IMAGE', 'VIDEO', 'STRING'], label: '参考素材、文本输入' })
-  if (isDepth) handles.push({ id: 'in', type: 'target', dataType: 'VIDEO', label: '输入视频' })
+  if (isDepth) handles.push(...DEPTH_NODE_HANDLES.map(handle => ({ ...handle })))
   if (kind.output) handles.push({ id: kind.output === 'STRING' ? 'text' : kind.output.toLowerCase(), type: 'source', dataType: kind.output, label: `${kind.label}输出` })
   return {
     id: generateNodeId(), type, position,

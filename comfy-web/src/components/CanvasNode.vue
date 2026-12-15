@@ -3,7 +3,7 @@ import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow, type NodeProps } from '@vue-flow/core'
 import { Box, CircleDashed, CircleDot, FileText, Image, Video, Loader2, Play } from '@lucide/vue'
 import { ElButton, ElInput, ElSelect, ElOption, ElInputNumber, ElSwitch, ElCard, ElDropdown, ElDropdownMenu, ElDropdownItem, ElSlider } from 'element-plus'
-import { DEPTH_NODE_DEFAULTS, DIRECTOR_NODE, canvasActionsKey, canvasReferences, type CanvasAsset, type CanvasNodeData } from '../services/canvasGraph'
+import { DEPTH_NODE_DEFAULTS, DIRECTOR_NODE, GROUP_NODE, canvasActionsKey, canvasReferences, type CanvasAsset, type CanvasNodeData } from '../services/canvasGraph'
 import mediaReferenceInput from './mediaReferenceInput.vue'
 import ChatSkillPicker from './ChatSkillPicker.vue'
 import SegmentedControl from './SegmentedControl.vue'
@@ -24,30 +24,16 @@ const isParameterNode = computed(() => {
 
 const generating = computed(() => props.type.includes('Generation'))
 const isDepth = computed(() => props.type === 'remote-depthNode')
-const isVideo = computed(() => props.type.includes('video') || isDepth.value)
+const isVideo = computed(() => props.type.includes('video'))
 const isText = computed(() => props.type === 'remote-textNode')
 const isDirector = computed(() => props.type === DIRECTOR_NODE)
 const busy = computed(() => props.data.task?.state === 'pending' || actions.isSubmitting(props.id))
-const hasVideoInput = computed(() => references.value.some(item => item.type === 'video') ||
-  (props.data.inputAssetIds ?? []).some(id => actions.assets.value[id]?.type === 'video'))
+const depthInput = computed(() => references.value[0] ?? actions.assets.value[props.data.inputAssetIds?.[0] ?? 0])
 const models = computed(() => isVideo.value ? actions.videoModels.value : actions.imageModels.value)
 const selectedModel = computed(() => models.value.find(model => String(model.id) === String(props.data.model)))
 const parameterFields = computed(() => (selectedModel.value?.parameters?.fields ?? []).filter(field => !['aspect_ratio', 'ratio', 'size'].includes(field.key)))
 const aspectRatios = computed(() => isVideo.value ? VIDEO_ASPECT_RATIOS : IMAGE_ASPECT_RATIOS)
 const aspectRatio = computed(() => String(parameterValue('aspect_ratio', isVideo.value ? '16:9' : '1:1')))
-const depthModels = [
-  { value: 'vits', label: 'ViT-S' },
-  { value: 'vitb', label: 'ViT-B' },
-  { value: 'vitl', label: 'ViT-L' },
-]
-const depthLayouts = [
-  { value: 'true', label: '仅深度图' },
-  { value: 'false', label: '原画与深度图并排' },
-]
-const depthColors = [
-  { value: 'false', label: '彩色' },
-  { value: 'true', label: '灰度' },
-]
 const skills = ref<ChatSkill[]>([])
 const selectedSkillId = ref('')
 const skillsLoading = ref(false)
@@ -69,7 +55,7 @@ async function optimizePrompt() {
   if (await actions.optimizePrompt(props.id, selectedSkillId.value)) selectedSkillId.value = ''
 }
 const media = computed<CanvasAsset[]>(() => Object.values(props.data.outputs).flatMap(output =>
-  typeof output.value === 'string' ? [] : output.value.assetIds.map(id => actions.assets.value[id] ?? { id, url: '', type: isVideo.value ? 'video' : 'image' })
+  typeof output.value === 'string' ? [] : output.value.assetIds.map(id => actions.assets.value[id] ?? { id, url: '', type: output.dataType === 'VIDEO' ? 'video' : 'image' })
 ))
 
 function previewMedia(asset = media.value.find(item => item.url)) {
@@ -250,13 +236,13 @@ function handleCommand(command: string) {
         </template>
       </div>
       <div v-else class="node-empty">
-        <span>{{ generating ? '创作从这里开始' : isDepth ? '连接视频或选择视频素材' : '从资产库选择素材' }}</span>
-        <small>{{ generating ? '连接参考素材，或直接输入描述' : isDepth ? '处理后输出深度视频' : '素材沿用现有资产库' }}</small>
+        <span>{{ generating ? '创作从这里开始' : isDepth ? (depthInput?.type === 'video' ? '已选择视频' : depthInput ? '已选择图片' : '连接节点或选择图片、视频') : '从资产库选择素材' }}</span>
+        <small v-if="!isDepth">{{ generating ? '连接参考素材，或直接输入描述' : '素材沿用现有资产库' }}</small>
       </div>
       <p v-if="data.task?.error" class="node-error" role="alert">{{ data.task.error }}</p>
       <p v-if="data.task?.warning" class="node-error node-warning" role="status">{{ data.task.warning }}</p>
       <div v-if="!generating && !isText && !isDirector" class="nodrag node-footer">
-        <ElButton size="small" @click="actions.pick(id)">选择素材</ElButton>
+        <ElButton size="small" :disabled="isDepth && busy" @click="actions.pick(id)">选择素材</ElButton>
       </div>
     </ElCard>
     <button
@@ -315,23 +301,22 @@ function handleCommand(command: string) {
     </section>
     <section v-if="isDepth && isParameterNode" class="node-settings nodrag nopan nowheel" @keydown.stop @dblclick.stop>
       <div class="settings-grid">
-        <div class="ratio-field">
-          <span>深度模型</span>
-          <SegmentedControl :model-value="String(parameterValue('model_name', DEPTH_NODE_DEFAULTS.model_name))" :options="depthModels"
-            :disabled="busy" label="深度模型" @update:model-value="setParameter('model_name', $event)" />
-        </div>
-        <div class="ratio-field">
-          <span>输出画面</span>
-          <SegmentedControl :model-value="String(parameterValue('pred_only', DEPTH_NODE_DEFAULTS.pred_only))" :options="depthLayouts"
-            :disabled="busy" label="输出画面" @update:model-value="setParameter('pred_only', $event === 'true')" />
-        </div>
-        <div class="ratio-field">
-          <span>深度图配色</span>
-          <SegmentedControl :model-value="String(parameterValue('grayscale', DEPTH_NODE_DEFAULTS.grayscale))" :options="depthColors"
-            :disabled="busy" label="深度图配色" @update:model-value="setParameter('grayscale', $event === 'true')" />
-        </div>
+        <label>处理分辨率
+          <ElInputNumber :model-value="Number(parameterValue('process_res', DEPTH_NODE_DEFAULTS.process_res))" :min="112" :max="1008" :precision="0"
+            :disabled="busy" aria-label="处理分辨率" @update:model-value="setParameter('process_res', $event ?? undefined)" />
+        </label>
+        <template v-if="depthInput?.type === 'video'">
+          <label>抽帧间隔
+            <ElInputNumber :model-value="Number(parameterValue('frame_stride', DEPTH_NODE_DEFAULTS.frame_stride))" :min="1" :max="300" :precision="0"
+              :disabled="busy" aria-label="抽帧间隔" @update:model-value="setParameter('frame_stride', $event ?? undefined)" />
+          </label>
+          <label>最多处理帧数
+            <ElInputNumber :model-value="Number(parameterValue('max_frames', DEPTH_NODE_DEFAULTS.max_frames))" :min="1" :max="3000" :precision="0"
+              :disabled="busy" aria-label="最多处理帧数" @update:model-value="setParameter('max_frames', $event ?? undefined)" />
+          </label>
+        </template>
       </div>
-      <ElButton class="generate-button" :loading="busy" :disabled="!hasVideoInput" @click="actions.run(id)">{{ busy ? '正在处理' : '生成深度图' }}</ElButton>
+      <ElButton class="generate-button" :loading="busy" :disabled="!depthInput" @click="actions.run(id)">{{ busy ? '正在处理' : '生成深度图' }}</ElButton>
     </section>
   </article>
 </template>

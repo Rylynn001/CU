@@ -27,14 +27,11 @@ function setup() {
     return structuredClone(boards.get(id))
   }
   let fetchTask = async () => ({ ok: true, json: async () => ({ status: 'processing' }) })
-  let fetchDepth = async () => ({ status: 'running' })
-  let saveBoard = async (_id, payload) => ({ document: payload.document })
   let getCanvas = getBoard
   let starts = 0
   const bindings = {
     ElMessage: { success: message => messages.push(['success', message]), error: message => messages.push(['error', message]) },
     getCanvas: id => getCanvas(id), authFetch: url => fetchTask(url),
-    getCanvasDepthJob: (...args) => fetchDepth(...args), saveCanvas: (...args) => saveBoard(...args),
     setInterval: callback => { starts++; callbacks.add(callback); return callback },
     clearInterval: callback => callbacks.delete(callback),
   }
@@ -43,7 +40,6 @@ function setup() {
   return { ...monitor, callbacks, calls, messages, boards, flush,
     tick: async () => { for (const callback of callbacks) callback(); await flush() },
     setFetch: callback => { fetchTask = callback }, setGet: callback => { getCanvas = callback },
-    setDepth: callback => { fetchDepth = callback }, setSave: callback => { saveBoard = callback },
     get starts() { return starts },
   }
 }
@@ -193,26 +189,15 @@ test('视频查询完成后立即重新读取画布结果，订阅者拿到最�
   assert.equal(monitor.messages.length, 1)
 })
 
-test('深度图任务完成后保存视频输出并通知一次', async () => {
+test('定时任务刷新忽略旧深度图任务', async () => {
   const monitor = setup()
   const depth = node('深度图', 'pending', 0)
   depth.type = 'remote-depthNode'
-  depth.data.task.depthJobId = 'depth-job'
   monitor.boards.set(1, board(1, [depth]))
   monitor.trackCanvasTasks(1, '画布1', [depth])
-  monitor.setDepth(async (canvasId, nodeId, jobId) => {
-    assert.deepEqual([canvasId, nodeId, jobId], [1, '深度图', 'depth-job'])
-    return { status: 'completed', asset_id: 42 }
-  })
-  monitor.setSave(async (id, payload) => {
-    monitor.boards.set(id, structuredClone({ id, ...payload }))
-    return { document: payload.document }
-  })
-
-  const result = await monitor.refreshCanvasTasks(1)
-  assert.equal(result.document.nodes[0].data.task.state, 'completed')
-  assert.deepEqual(result.document.nodes[0].data.outputs.video, { dataType: 'VIDEO', value: { assetIds: [42] } })
-  assert.equal(monitor.messages.length, 1)
-  await monitor.refreshCanvasTasks(1)
-  assert.equal(monitor.messages.length, 1)
+  monitor.startCanvasTaskMonitor()
+  await monitor.tick()
+  assert.deepEqual(monitor.calls, [])
+  assert.deepEqual(monitor.messages, [])
+  monitor.stopCanvasTaskMonitor()
 })

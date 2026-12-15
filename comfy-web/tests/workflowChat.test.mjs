@@ -765,17 +765,17 @@ test('画布合并保留本地提示词和已删除节点，只补入新节点�
   const { descriptor } = parse(readFileSync(new URL('../src/views/Canvas.vue', import.meta.url), 'utf8'))
   const script = ts.createSourceFile('canvas.ts', descriptor.scriptSetup.content, ts.ScriptTarget.Latest, true)
   const declaration = script.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name.text === 'mergeGenerationNodes')
-  const depthTask = { taskId: 'depth-job', historyId: 0, depthJobId: 'depth-job', state: 'pending' }
+  const depthOutputs = { image: { dataType: 'IMAGE', value: { assetIds: [42] } } }
   const nodes = ref([
     { id: 'existing', data: { prompt: '正在编辑', outputs: {} } },
-    { id: 'depth-node', data: { prompt: '', task: depthTask, outputs: {} } },
+    { id: 'depth-node', data: { prompt: '', outputs: depthOutputs } },
   ])
   const savedSnapshot = ref(JSON.stringify({ document: { nodes: [{ id: 'existing' }, { id: 'depth-node' }, { id: 'deleted' }] } }))
   const { mergeGenerationNodes } = loadScript(declaration.getText(script), { nodes, savedSnapshot }, ['mergeGenerationNodes'])
   const task = { taskId: 'task-1', historyId: 7, state: 'completed' }
   mergeGenerationNodes([
     { id: 'existing', data: { prompt: '旧提示词', executionId: 'exec-1', task, outputs: { image: { value: { assetIds: [9] } } } } },
-    { id: 'depth-node', data: { task: { ...depthTask, state: 'completed' }, outputs: { video: { dataType: 'VIDEO', value: { assetIds: [42] } } } } },
+    { id: 'depth-node', data: { outputs: {} } },
     { id: 'deleted', data: {} },
     { id: 'new-agent-node', data: { prompt: '小猫' } },
   ])
@@ -783,8 +783,7 @@ test('画布合并保留本地提示词和已删除节点，只补入新节点�
   assert.equal(nodes.value[0].data.prompt, '正在编辑')
   assert.equal(nodes.value[0].data.task.state, 'completed')
   assert.deepEqual(nodes.value[0].data.outputs.image.value.assetIds, [9])
-  assert.equal(nodes.value[1].data.task.state, 'completed')
-  assert.deepEqual(nodes.value[1].data.outputs.video.value.assetIds, [42])
+  assert.deepEqual(nodes.value[1].data.outputs, depthOutputs)
 })
 
 function executionTrace(events, processing = false, failed = false) {
