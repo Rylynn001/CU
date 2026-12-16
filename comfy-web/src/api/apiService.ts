@@ -505,6 +505,11 @@ async function pollTaskStatus(taskId: string, expectedType: 'image' | 'video'): 
 
 // ── Assets Favorite ───────────────────────────────────────────────────────
 
+export async function deleteAsset(assetId: number): Promise<void> {
+  const res = await authFetch(`${BASE}/user/assets/${assetId}`, { method: 'DELETE' })
+  if (!res.ok) throw new Error(res.status === 404 ? '资产不存在或无权限' : '删除资产失败')
+}
+
 export async function favoriteAsset(assetId: number, tag: 0 | 1 | 2 | 3 | 4): Promise<void> {
   const res = await authFetch(`${BASE}/user/assets/${assetId}/favorite`, {
     method: 'POST',

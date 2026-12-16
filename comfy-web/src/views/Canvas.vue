@@ -2,7 +2,7 @@
 import { normalizeAspectRatioParameters } from '@/constants/aspectRatios'
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, watch, Teleport } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
-import { VueFlow, useVueFlow, SelectionMode, type Connection, type OnConnectStartParams, type ViewportTransform, type GraphEdge } from '@vue-flow/core'
+import { VueFlow, useVueFlow, getBezierPath, SelectionMode, type Connection, type ConnectionLineProps, type OnConnectStartParams, type ViewportTransform, type GraphEdge } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { MiniMap } from '@vue-flow/minimap'
 import { ElButton, ElSelect, ElOption, ElMessage, ElDropdown, ElDropdownMenu, ElDropdownItem, ElInputNumber, ElTooltip } from 'element-plus'
@@ -38,6 +38,7 @@ const ready = ref(false)
 const loadError = ref('')
 const saveState = ref('')
 const assets = ref<Record<number, CanvasAsset>>({})
+const unavailableAssets = new Set<number>()
 const previewAsset = ref<CanvasAsset>()
 const imageModels = ref<ApiModel[]>([])
 const videoModels = ref<ApiModel[]>([])
@@ -283,6 +284,13 @@ async function hydrateAssets() {
   const response = await authFetch('/api/api-proxy/assets/by-ids', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) })
   if (!response.ok) throw new Error('素材预览加载失败，可重新打开画布重试')
   const data = await response.json()
+  // 已删除的资产不会在查询结果中返回，避免每轮任务同步都重复拉取。
+  const found = new Set<number>((data.assets ?? []).map((asset: CanvasAsset) => asset.id))
+  for (const id of ids) {
+    if (found.has(id)) continue
+    unavailableAssets.add(id)
+    delete assets.value[id]
+  }
   for (const asset of data.assets ?? []) {
     const filename = String(asset.location).split(/[/\\]/).pop()!
     assets.value[asset.id] = { id: asset.id, type: asset.asset_type === 'video' ? 'video' : 'image', url: `/api/api-proxy/output/${encodeURIComponent(filename)}` }
@@ -296,6 +304,7 @@ async function openBoard(id: number, preparing = false) {
     await persist()
     const board = await getCanvas(id)
     ready.value = false
+    unavailableAssets.clear()
     nodes.value = (board.document.nodes as unknown as CanvasNode[]).map(restoreNode)
     nodes.value.forEach(normalizeNode)
     edges.value = board.document.edges as unknown as CanvasEdge[]
@@ -501,6 +510,29 @@ function ungroupSelection() {
   pushHistory()
 }
 
+function batchSources(groupId: string) {
+  return nodes.value.flatMap(child => {
+    if (child.parentNode !== groupId || child.data.task?.state === 'pending' || submitting.has(child.id)) return []
+    return Object.entries(child.data.outputs).flatMap(([port, output]) => {
+      if (typeof output.value === 'string' || !output.value.assetIds.length || output.value.assetIds.some(id => unavailableAssets.has(id))) return []
+      return [{ source: child.id, sourceHandle: port, count: output.value.assetIds.length }]
+    })
+  })
+}
+
+function connectionPaths(line: ConnectionLineProps) {
+  if (line.sourceHandle?.id !== 'batch') return [getBezierPath(line)[0]]
+  return batchSources(line.sourceNode.id).flatMap(({ source, sourceHandle }) => {
+    const node = flow.findNode(source)
+    const handle = node?.handleBounds.source?.find(item => item.id === sourceHandle)
+    if (!node || !handle) return []
+    // 子节点的绝对位置与鼠标终点都在画布坐标系中。
+    const sourceX = node.computedPosition.x + handle.x + handle.width
+    const sourceY = node.computedPosition.y + handle.y + handle.height / 2
+    return [getBezierPath({ ...line, sourceX, sourceY })[0]]
+  })
+}
+
 function resolveConnections(connection: Connection): Connection[] {
   const { source, target, sourceHandle } = connection
   if (sourceHandle !== 'batch') return validConnection(connection, nodes.value, edges.value) ? [connection] : []
@@ -510,16 +542,12 @@ function resolveConnections(connection: Connection): Connection[] {
   const isDepth = destination.type === 'remote-depthNode'
   if (isDepth && edges.value.some(edge => edge.target === target)) return []
   const connections: Connection[] = []
-  for (const child of nodes.value) {
-    if (child.parentNode !== source || child.data.task?.state === 'pending' || submitting.has(child.id)) continue
-    for (const [port, output] of Object.entries(child.data.outputs)) {
-      if (typeof output.value === 'string' || !output.value.assetIds.length) continue
-      const candidate = { ...connection, source: child.id, sourceHandle: port }
-      if (!validConnection(candidate, nodes.value, edges.value)) continue
-      // 深度图一次只能处理一个素材，单个输出也可能包含多张图。
-      if (isDepth && (connections.length || output.value.assetIds.length > 1)) return []
-      connections.push(candidate)
-    }
+  for (const { source: childId, sourceHandle: port, count } of batchSources(source)) {
+    const candidate = { ...connection, source: childId, sourceHandle: port }
+    if (!validConnection(candidate, nodes.value, edges.value)) continue
+    // 深度图一次只能处理一个素材，单个输出也可能包含多张图。
+    if (isDepth && (connections.length || count > 1)) return []
+    connections.push(candidate)
   }
   return connections
 }
@@ -853,7 +881,7 @@ async function syncGenerationNodes(canvasId?: number, incoming?: Awaited<ReturnT
       await flow.fitView({ nodes: added, maxZoom: 1, padding: .3, duration: 250 })
     }
     const missingAssets = nodes.value.some(node => Object.values(node.data.outputs).some(output =>
-      typeof output.value !== 'string' && output.value.assetIds.some(id => !assets.value[id])))
+      typeof output.value !== 'string' && output.value.assetIds.some(id => !assets.value[id] && !unavailableAssets.has(id))))
     if (missingAssets) await hydrateAssets()
   } catch (error) {
     if (canvasId === activeId.value && chatBusy.value) saveState.value = message(error)
@@ -954,6 +982,10 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
     </header>
     <div v-show="!homeMode" class="canvas-workspace" :class="{ 'hand-mode': handMode }" @contextmenu.prevent="contextMenu" @dblclick="($event.target as Element).closest('.vue-flow__pane') && contextMenu($event)" @pointerdown.capture="ignorePaneClick = false" @dragover.prevent="dragover" @drop.prevent="drop">
       <VueFlow v-model:nodes="nodes" v-model:edges="edges" id="creative-canvas" :node-types="nodeTypes" :default-edge-options="defaultEdgeOptions" :min-zoom="0.2" :max-zoom="8" :pan-on-drag="handMode ? true : [1, 2]" :selection-mode="SelectionMode.Partial" :selection-key-code="!handMode" :select-nodes-on-drag="!handMode" :snap-to-grid="snapEnabled" :snap-grid="[16, 16]" :delete-key-code="null" :zoom-on-double-click="false" :zoom-on-scroll="false" pan-on-scroll zoom-activation-key-code="Control" :nodes-draggable="canEdit" :nodes-connectable="canEdit" :connect-on-click="false" :is-valid-connection="(connection) => resolveConnections(connection).length > 0" :class="{ 'edges-hidden': !showEdges }" @connect="connect" @connect-start="connectStart" @connect-end="connectEnd" @edge-click="({ event, edge }) => showEdgeDisconnect(event, edge.id)" @move-end="({ flowTransform }) => viewport = flowTransform" @pane-click="paneClick">
+        <template #connection-line="line">
+          <path v-for="(path, index) in connectionPaths(line)" :key="index" :d="path"
+            class="vue-flow__connection-path" :class="[line.connectionStatus, { 'batch-preview': line.sourceHandle?.id === 'batch' }]" />
+        </template>
         <Background :gap="24" :size="1.1" pattern-color="var(--color-border)" />
         <MiniMap v-if="showMap && nodes.length" class="canvas-map" pannable zoomable :width="180" :height="120" />
       </VueFlow>
@@ -1115,6 +1147,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
 .canvas-workspace:not(.hand-mode) :deep(.vue-flow__pane:not(.dragging)),
 .canvas-workspace:not(.hand-mode) :deep(.vue-flow__node:not(.dragging)),
 .canvas-workspace:not(.hand-mode) :deep(.vue-flow__nodesselection-rect:not(.dragging)) { cursor: default; }
+.batch-preview { stroke: var(--color-primary); stroke-width: 2; }
+.batch-preview.valid { stroke: var(--color-info); }
 .canvas-workspace.hand-mode :deep(.vue-flow__pane) { cursor: grab; }
 .canvas-workspace.hand-mode :deep(.vue-flow__pane:active) { cursor: grabbing; }
 .canvas-workspace.hand-mode :deep(.vue-flow__node) { pointer-events: none; }

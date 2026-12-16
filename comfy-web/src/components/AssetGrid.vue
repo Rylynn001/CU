@@ -2,6 +2,7 @@
 import FavoriteHeart from './FavoriteHeart.vue'
 import ProjectManager from './ProjectManager.vue'
 import { ref } from 'vue'
+import { Trash2 } from '@lucide/vue'
 
 interface Asset {
   id: number
@@ -19,6 +20,7 @@ const emit = defineEmits<{
   preview: [asset: Asset]
   openVideo: [asset: Asset]
   download: [asset: Asset]
+  delete: [asset: Asset]
   setFavorite: [asset: Asset, tag: 0 | 1 | 2 | 3 | 4]
   contextMenu: [event: MouseEvent, asset: Asset]
 }>()
@@ -88,6 +90,9 @@ function isVideo(asset: Asset): boolean {
         <span>⬇</span>
       </button>
       <div class="action-buttons">
+        <button class="action-btn delete-btn" title="删除资产" aria-label="删除资产" @click.stop="emit('delete', asset)">
+          <Trash2 :size="14" aria-hidden="true" />
+        </button>
         <button class="action-btn folder-btn" @click.stop="openAddToProjectDialog(asset)" title="添加到项目">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
@@ -260,7 +265,8 @@ function isVideo(asset: Asset): boolean {
   z-index: 2;
 }
 
-.gallery-item:hover .action-buttons { opacity: 1; }
+.gallery-item:hover .action-buttons, .action-buttons:focus-within { opacity: 1; }
+.action-btn.delete-btn:hover { color: var(--color-danger); border-color: currentColor; }
 
 .action-btn {
   width: 28px;

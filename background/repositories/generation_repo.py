@@ -11,7 +11,7 @@ def load_input_assets(input_asset_ids: List[int]):
 
     placeholders = ','.join(['%s'] * len(input_asset_ids))
     assets = execute_query(
-        f"SELECT id, location, asset_type FROM assets WHERE id IN ({placeholders})",
+        f"SELECT id, location, asset_type FROM assets WHERE id IN ({placeholders}) AND deleted_at IS NULL",
         tuple(input_asset_ids),
         fetch_all=True
     ) or []

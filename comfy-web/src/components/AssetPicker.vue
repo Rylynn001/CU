@@ -1,15 +1,9 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { favoriteAsset, authFetch, getAuthHeader } from '../api/apiService'
+import FavoriteFilters from './FavoriteFilters.vue'
+import { useAssetLibrary, type Asset } from '../composables/useAssetLibrary'
 import FavoriteHeart from './FavoriteHeart.vue'
-
-interface Asset {
-  id: number
-  location: string
-  asset_type?: string
-  tag?: number
-}
 
 const props = defineProps<{
   visible: boolean
@@ -22,16 +16,9 @@ const emit = defineEmits<{
   'select': [assets: Array<{ id: number; location: string; asset_type?: string }>]
 }>()
 
-const assets = ref<Asset[]>([])
-const loading = ref(false)
-const loadingMore = ref(false)
+const { assets, loading, loadingMore, activeFilter, favoriteTag, total, hasMore,
+  loadAssets, loadMore, setFilter, setFavoriteTag, setFavorite } = useAssetLibrary()
 const selectedAssets = ref<Asset[]>([])
-const activeFilter = ref<'all' | 'picture' | 'video'>('all')
-const favoritesOnly = ref(true)
-const currentPage = ref(1)
-const total = ref(0)
-const PAGE_SIZE = 30
-const hasMore = computed(() => assets.value.length < total.value)
 
 const showImageViewer = ref(false)
 const previewImageUrl = ref('')
@@ -39,62 +26,6 @@ const previewImageUrl = ref('')
 function previewImage(location: string) {
   previewImageUrl.value = getImageUrl(location)
   showImageViewer.value = true
-}
-
-async function loadAssets(assetType?: 'picture' | 'video') {
-  const userStr = localStorage.getItem('user')
-  if (!userStr) { ElMessage.error('请先登录'); return }
-  const user = JSON.parse(userStr)
-  loading.value = true
-  currentPage.value = 1
-  try {
-    let url = `/api/api-proxy/user/assets?page=1&page_size=${PAGE_SIZE}`
-    if (assetType) url += `&asset_type=${assetType}`
-    if (favoritesOnly.value) url += `&favorite=1`
-    const res = await authFetch(url, { headers: getAuthHeader() })
-    if (!res.ok) throw new Error('加载失败')
-    const data = await res.json()
-    assets.value = data.assets || []
-    total.value = data.total ?? 0
-  } catch (e: any) {
-    ElMessage.error(e.message || '加载资产失败')
-  } finally {
-    loading.value = false
-  }
-}
-
-async function loadMore() {
-  const userStr = localStorage.getItem('user')
-  if (!userStr || loadingMore.value) return
-  const user = JSON.parse(userStr)
-  loadingMore.value = true
-  const nextPage = currentPage.value + 1
-  try {
-    const assetType = activeFilter.value === 'all' ? undefined : activeFilter.value
-    let url = `/api/api-proxy/user/assets?page=${nextPage}&page_size=${PAGE_SIZE}`
-    if (assetType) url += `&asset_type=${assetType}`
-    if (favoritesOnly.value) url += `&favorite=1`
-    const res = await authFetch(url, { headers: getAuthHeader() })
-    if (!res.ok) throw new Error('加载失败')
-    const data = await res.json()
-    assets.value.push(...(data.assets || []))
-    total.value = data.total ?? 0
-    currentPage.value = nextPage
-  } catch (e: any) {
-    ElMessage.error(e.message || '加载失败')
-  } finally {
-    loadingMore.value = false
-  }
-}
-
-function setFilter(filter: 'all' | 'picture' | 'video') {
-  activeFilter.value = filter
-  loadAssets(filter === 'all' ? undefined : filter)
-}
-
-function setFavoritesOnly(val: boolean) {
-  favoritesOnly.value = val
-  loadAssets(activeFilter.value === 'all' ? undefined : activeFilter.value)
 }
 
 function getImageUrl(location: string) {
@@ -147,25 +78,10 @@ function downloadPreviewImage() {
   a.click()
 }
 
-async function setFavorite(asset: Asset, tag: 0 | 1 | 2 | 3 | 4) {
-  const userStr = localStorage.getItem('user')
-  if (!userStr) return
-  try {
-    await favoriteAsset(asset.id, tag)
-    asset.tag = tag
-    if (favoritesOnly.value && tag === 0) {
-      assets.value = assets.value.filter(a => a.id !== asset.id)
-    }
-    ElMessage.success(tag === 0 ? '已取消收藏' : '已收藏')
-  } catch {
-    ElMessage.error('操作失败')
-  }
-}
-
 watch(() => props.visible, (val) => {
   if (val) {
     activeFilter.value = 'all'
-    favoritesOnly.value = true
+    favoriteTag.value = 1
     loadAssets()
   }
 })
@@ -188,8 +104,8 @@ watch(() => props.visible, (val) => {
       <button class="filter-btn" :class="{ active: activeFilter === 'picture' }" @click="setFilter('picture')">图片</button>
       <button class="filter-btn" :class="{ active: activeFilter === 'video' }" @click="setFilter('video')">视频</button>
       <div class="filter-divider" />
-      <button class="filter-btn" :class="{ active: favoritesOnly }" @click="setFavoritesOnly(true)">收藏</button>
-      <button class="filter-btn" :class="{ active: !favoritesOnly }" @click="setFavoritesOnly(false)">生成记录</button>
+      <button class="filter-btn" :class="{ active: favoriteTag === 0 }" @click="setFavoriteTag(0)">生成记录</button>
+      <FavoriteFilters :tag="favoriteTag" @change="setFavoriteTag" />
     </div>
 
     <div v-if="loading" class="loading">

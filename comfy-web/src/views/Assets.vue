@@ -6,15 +6,11 @@ import AssetGrid from '../components/AssetGrid.vue'
 import RecordContextMenu from '../components/RecordContextMenu.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ProjectTeamDialog from '../components/ProjectTeamDialog.vue'
-import { favoriteAsset, fetchReviewTimeline, getAuthHeader, authFetch } from '../api/apiService'
+import { deleteAsset, fetchReviewTimeline, getAuthHeader, authFetch } from '../api/apiService'
 import type { MemberRole } from '../api/apiService'
 
-interface Asset {
-  id: number
-  location: string
-  asset_type?: string
-  tag?: number
-}
+import FavoriteFilters from '../components/FavoriteFilters.vue'
+import { useAssetLibrary, type Asset } from '../composables/useAssetLibrary'
 
 interface Category {
   id: number
@@ -31,22 +27,8 @@ interface Project {
 }
 
 // ── 资产展示 ──────────────────────────────────────────────────────────────
-const assets = ref<Asset[]>([])
-const loading = ref(false)
-const loadingMore = ref(false)
-const activeFilter = ref<'all' | 'picture' | 'video'>('all')
-// 收藏颜色筛选：0=不筛选，1=红，2=黄，3=绿，4=蓝
-const favoriteTag = ref<0 | 1 | 2 | 3 | 4>(1)
-const FAVORITE_COLORS: { tag: 1 | 2 | 3 | 4; color: string; label: string }[] = [
-  { tag: 1, color: '#f43f5e', label: '红' },
-  { tag: 2, color: '#eab308', label: '黄' },
-  { tag: 3, color: '#22c55e', label: '绿' },
-  { tag: 4, color: '#3b82f6', label: '蓝' },
-]
-const currentPage = ref(1)
-const total = ref(0)
-const PAGE_SIZE = 30
-const hasMore = computed(() => assets.value.length < total.value)
+const { assets, loading, loadingMore, activeFilter, favoriteTag, total, hasMore,
+  loadAssets, loadMore, setFilter, setFavoriteTag, setFavorite } = useAssetLibrary()
 
 // ── 项目面板 ──────────────────────────────────────────────────────────────
 const projects = ref<Project[]>([])
@@ -190,51 +172,6 @@ function handleReviewed() {
   if (selectedCategory.value) loadCategoryAssetDetails(selectedCategory.value.id)
 }
 
-// ── 资产加载 ──────────────────────────────────────────────────────────────
-async function loadAssets(assetType?: 'picture' | 'video') {
-  const user = getUser()
-  if (!user) { ElMessage.error('请先登录'); return }
-  loading.value = true
-  currentPage.value = 1
-  try {
-    let url = `/api/api-proxy/user/assets?page=1&page_size=${PAGE_SIZE}`
-    if (assetType) url += `&asset_type=${assetType}`
-    if (favoriteTag.value > 0) url += `&tag=${favoriteTag.value}`
-    const res = await authFetch(url, { headers: getAuthHeader() })
-    if (!res.ok) throw new Error('加载失败')
-    const data = await res.json()
-    assets.value = data.assets || []
-    total.value = data.total ?? 0
-  } catch (e: any) {
-    ElMessage.error(e.message || '加载资产失败')
-  } finally {
-    loading.value = false
-  }
-}
-
-async function loadMore() {
-  const user = getUser()
-  if (!user || loadingMore.value) return
-  loadingMore.value = true
-  const nextPage = currentPage.value + 1
-  try {
-    const assetType = activeFilter.value === 'all' ? undefined : activeFilter.value
-    let url = `/api/api-proxy/user/assets?page=${nextPage}&page_size=${PAGE_SIZE}`
-    if (assetType) url += `&asset_type=${assetType}`
-    if (favoriteTag.value > 0) url += `&tag=${favoriteTag.value}`
-    const res = await authFetch(url, { headers: getAuthHeader() })
-    if (!res.ok) throw new Error('加载失败')
-    const data = await res.json()
-    assets.value.push(...(data.assets || []))
-    total.value = data.total ?? 0
-    currentPage.value = nextPage
-  } catch (e: any) {
-    ElMessage.error(e.message || '加载失败')
-  } finally {
-    loadingMore.value = false
-  }
-}
-
 // ── 项目加载 ──────────────────────────────────────────────────────────────
 async function loadProjects() {
   const user = getUser()
@@ -347,7 +284,13 @@ async function confirmCreateProject() {
 // 确认弹窗状态
 const showDeleteConfirm = ref(false)
 const deleteConfirmLoading = ref(false)
-const deleteTarget = ref<{ type: 'project' | 'category'; data: Project | Category } | null>(null)
+type DeleteTarget = { type: 'project'; data: Project } | { type: 'category'; data: Category } | { type: 'asset'; data: Asset }
+const deleteTarget = ref<DeleteTarget | null>(null)
+
+function confirmDeleteAsset(asset: Asset) {
+  deleteTarget.value = { type: 'asset', data: asset }
+  showDeleteConfirm.value = true
+}
 
 function confirmDeleteProject(p: Project) {
   deleteTarget.value = { type: 'project', data: p }
@@ -360,25 +303,31 @@ function confirmDeleteCategory(cat: Category) {
 }
 
 async function handleDeleteConfirm() {
-  if (!deleteTarget.value) return
+  const target = deleteTarget.value
+  if (!target || deleteConfirmLoading.value) return
   deleteConfirmLoading.value = true
 
   try {
-    if (deleteTarget.value.type === 'project') {
-      await deleteProject(deleteTarget.value.data as Project)
+    if (target.type === 'asset') {
+      await deleteAsset(target.data.id)
+      ElMessage.success('已从我的资产中删除')
+      await loadAssets()
+    } else if (target.type === 'project') {
+      await deleteProject(target.data)
     } else {
-      await deleteCategory(deleteTarget.value.data as Category)
+      await deleteCategory(target.data)
     }
     showDeleteConfirm.value = false
-  } catch (e) {
-    // 错误已在 deleteProject/deleteCategory 中处理
+    deleteTarget.value = null
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '删除失败')
   } finally {
     deleteConfirmLoading.value = false
-    deleteTarget.value = null
   }
 }
 
 function handleDeleteCancel() {
+  if (deleteConfirmLoading.value) return
   showDeleteConfirm.value = false
   deleteTarget.value = null
   deleteConfirmLoading.value = false
@@ -508,15 +457,6 @@ async function submitEdit() {
     ElMessage.error(e.message || '重命名失败')
   }
 }
-function setFilter(filter: 'all' | 'picture' | 'video') {
-  activeFilter.value = filter
-  loadAssets(filter === 'all' ? undefined : filter)
-}
-
-function setFavoriteTag(tag: 0 | 1 | 2 | 3 | 4) {
-  favoriteTag.value = favoriteTag.value === tag ? 0 : tag
-  loadAssets(activeFilter.value === 'all' ? undefined : activeFilter.value)
-}
 
 function getMediaUrl(location: string) {
   return `/api/api-proxy/output/${location.split(/[/\\]/).pop()}`
@@ -543,21 +483,6 @@ function downloadAsset(asset: Asset) {
   a.href = url
   a.download = asset.location.split(/[/\\]/).pop() || 'asset'
   a.click()
-}
-
-async function setFavorite(asset: Asset, tag: 0 | 1 | 2 | 3 | 4) {
-  const user = getUser()
-  if (!user) return
-  try {
-    await favoriteAsset(asset.id, tag)
-    asset.tag = tag
-    if (favoriteTag.value > 0 && tag !== favoriteTag.value) {
-      assets.value = assets.value.filter(a => a.id !== asset.id)
-    }
-    ElMessage.success(tag === 0 ? '已取消收藏' : '已收藏')
-  } catch {
-    ElMessage.error('操作失败')
-  }
 }
 
 function handleWindowScroll() {
@@ -656,18 +581,7 @@ onUnmounted(() => {
               </div>
               <div class="filter-bar">
                 <button class="filter-btn" :class="{ active: favoriteTag === 0 }" @click="setFavoriteTag(0)">生成记录</button>
-                <button
-                  v-for="c in FAVORITE_COLORS" :key="c.tag"
-                  class="fav-filter-btn"
-                  :class="{ active: favoriteTag === c.tag }"
-                  :style="{ color: c.color }"
-                  :title="`${c.label}色收藏`"
-                  @click="setFavoriteTag(c.tag)"
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
-                  </svg>
-                </button>
+                <FavoriteFilters :tag="favoriteTag" @change="setFavoriteTag" />
               </div>
               <button class="refresh-btn" @click="loadAssets()" :disabled="loading">{{ loading ? '加载中...' : '刷新' }}</button>
             </div>
@@ -679,6 +593,7 @@ onUnmounted(() => {
             @preview="(a) => previewImage(a, assets)"
             @open-video="(a) => openVideo(a, assets)"
             @download="downloadAsset"
+            @delete="confirmDeleteAsset"
             @set-favorite="setFavorite"
             @context-menu="openRecordMenu"
           />
@@ -860,8 +775,10 @@ onUnmounted(() => {
     <!-- 确认删除弹窗 -->
     <ConfirmDialog
       :visible="showDeleteConfirm"
-      :title="deleteTarget?.type === 'project' ? '删除项目' : '删除标签'"
-      :message="deleteTarget?.type === 'project'
+      :title="deleteTarget?.type === 'asset' ? '删除资产' : deleteTarget?.type === 'project' ? '删除项目' : '删除标签'"
+      :message="deleteTarget?.type === 'asset'
+        ? `确定从我的资产中删除「${deleteTarget.data.location.split(/[/\\]/).pop()}」吗？原文件和生成历史会保留。`
+        : deleteTarget?.type === 'project'
         ? `确定要删除项目「${(deleteTarget?.data as Project)?.name || ''}」吗？删除后，该项目下的所有分类也将被删除。`
         : `确定要删除标签「${(deleteTarget?.data as Category)?.name || ''}」吗？删除后，该标签下的资产关联将被移除。`"
       confirm-text="删除"
@@ -1121,25 +1038,6 @@ onUnmounted(() => {
   border-color: rgba(var(--color-white-rgb), 0.24);
   color: rgba(var(--color-white-rgb), 0.95);
 }
-
-.fav-filter-btn {
-  width: 30px; height: 30px;
-  border-radius: 50%;
-  border: 1px solid rgba(var(--color-white-rgb), 0.1);
-  background: rgba(var(--color-white-rgb), 0.03);
-  cursor: pointer;
-  display: flex; align-items: center; justify-content: center;
-  opacity: 0.55;
-  transition: all 0.2s;
-}
-.fav-filter-btn svg { fill: none; }
-.fav-filter-btn:hover { opacity: 0.85; transform: scale(1.08); }
-.fav-filter-btn.active {
-  opacity: 1;
-  background: color-mix(in srgb, currentColor 18%, transparent);
-  border-color: currentColor;
-}
-.fav-filter-btn.active svg { fill: currentColor; }
 
 .refresh-btn {
   padding: 7px 18px;

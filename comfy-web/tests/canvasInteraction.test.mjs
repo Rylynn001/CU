@@ -35,7 +35,7 @@ function canvasSetup(extra = {}) {
     subscribeCanvasTasks: () => () => {},
     watch: noop, provide: noop, onMounted: noop, onBeforeUnmount: noop, onBeforeRouteLeave: noop,
     ...extra,
-  }, ['connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'normalizeNode', 'syncModelParameters', 'run', 'assets', 'activeId', 'submitting', 'groupSelection', 'ungroupSelection', 'persistedNode', 'canUngroup', 'undo', 'redo', 'homeMode', 'paste', 'restoreNode'])
+  }, ['connectionPaths', 'connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'normalizeNode', 'syncModelParameters', 'run', 'assets', 'activeId', 'submitting', 'groupSelection', 'ungroupSelection', 'persistedNode', 'canUngroup', 'undo', 'redo', 'homeMode', 'paste', 'restoreNode'])
   setup.ready.value = true
   setup.nodes.value.push(makeNode('remote-imageGenerationNode', { x: 0, y: 0 }))
   return { ...setup, flow, window }
@@ -145,6 +145,24 @@ test('画布历史和模型切换保留所选比例，清理旧尺寸字段', ()
   assert.deepEqual(node.data.parameters, { aspect_ratio: '3:2', quality: 'high' })
   canvas.syncModelParameters(node, { parameters: { fields: [{ key: 'size', default: 'auto' }, { key: 'image_size', default: '2K' }] } })
   assert.deepEqual(node.data.parameters, { aspect_ratio: '3:2', image_size: '2K' })
+})
+
+test('批量拖线从三个子节点的实际输出口出发并汇聚到指针，普通拖线保留一条', () => {
+  const canvas = canvasSetup({ getBezierPath: ({ sourceX, sourceY, targetX, targetY }) => [[sourceX, sourceY, targetX, targetY]] })
+  canvas.flow.findNode = id => ({
+    computedPosition: { x: 100, y: Number(id) * 200 },
+    handleBounds: { source: [{ id: 'image', x: 210, y: 80, width: 18, height: 18 }] },
+  })
+  for (const id of [1, 2, 3]) {
+    const node = makeNode('remote-imageNode', { x: 0, y: 0 })
+    node.id = String(id)
+    node.parentNode = 'group'
+    node.data.outputs.image = { dataType: 'IMAGE', value: { assetIds: [id] } }
+    canvas.nodes.value.push(node)
+  }
+  const line = { sourceNode: { id: 'group' }, sourceHandle: { id: 'batch' }, targetX: 680, targetY: 400 }
+  assert.deepEqual(canvas.connectionPaths(line), [[328, 289, 680, 400], [328, 489, 680, 400], [328, 689, 680, 400]])
+  assert.equal(canvas.connectionPaths({ ...line, sourceHandle: { id: 'image' } }).length, 1)
 })
 
 test('组输出展开成可用素材的独立连线，跳过空节点、重复和不兼容素材，支持整批撤销', () => {

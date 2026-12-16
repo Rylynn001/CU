@@ -141,6 +141,13 @@ async def get_user_assets(
     return {'assets': assets, 'total': total, 'page': page, 'page_size': page_size}
 
 
+@router.delete("/user/assets/{asset_id}")
+def delete_asset(asset_id: int, current_user: dict = Depends(get_current_user)):
+    if not asset_repo.soft_delete_asset(asset_id, current_user['user_id']):
+        raise HTTPException(status_code=404, detail='资产不存在或无权限')
+    return {'ok': True}
+
+
 @router.post("/user/assets/{asset_id}/favorite")
 async def set_asset_favorite(
     asset_id: int,
@@ -206,10 +213,7 @@ async def get_input_image_b64(asset_id: int):
     """获取资产的 base64 编码"""
     import base64
 
-    result = fetch_one(
-        'SELECT location FROM assets WHERE id = %s',
-        (asset_id,)
-    )
+    result = asset_repo.get_asset_by_id(asset_id)
 
     if not result:
         raise HTTPException(status_code=404, detail=f'asset {asset_id} not found')
