@@ -17,7 +17,10 @@ function loadSetup(path, bindings, names) {
 }
 
 function canvasSetup(extra = {}) {
-  const flow = { connectionStatus: ref(null), screenToFlowCoordinate: point => point }
+  const flow = {
+    connectionStatus: ref(null), screenToFlowCoordinate: point => point,
+    findNode: () => ({ dimensions: { width: 220, height: 180 } }),
+  }
   const pane = { closest: selector => selector === '.vue-flow__pane' ? pane : null }
   const window = { document: {
     elementFromPoint: () => pane,
@@ -32,11 +35,77 @@ function canvasSetup(extra = {}) {
     subscribeCanvasTasks: () => () => {},
     watch: noop, provide: noop, onMounted: noop, onBeforeUnmount: noop, onBeforeRouteLeave: noop,
     ...extra,
-  }, ['connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'normalizeNode', 'syncModelParameters', 'run', 'assets', 'activeId', 'submitting'])
+  }, ['connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'normalizeNode', 'syncModelParameters', 'run', 'assets', 'activeId', 'submitting', 'groupSelection', 'ungroupSelection', 'persistedNode', 'canUngroup', 'undo', 'redo', 'homeMode', 'paste', 'restoreNode'])
   setup.ready.value = true
   setup.nodes.value.push(makeNode('remote-imageGenerationNode', { x: 0, y: 0 }))
   return { ...setup, flow, window }
 }
+
+test('打组保留未选节点和跨组连线，撤销、重做及解组保持节点位置', () => {
+  const canvas = canvasSetup()
+  const [outside] = canvas.nodes.value
+  const first = { ...makeNode('remote-textNode', { x: -40, y: 65 }), selected: true }
+  const second = { ...makeNode('remote-imageGenerationNode', { x: 260, y: 65 }), selected: true }
+  canvas.nodes.value.push(first, second)
+  canvas.edges.value = [{ id: 'edge-1', source: outside.id, target: second.id }]
+  canvas.groupSelection()
+
+  const [group, untouched, child] = canvas.nodes.value
+  assert.equal(untouched.id, outside.id)
+  assert.equal(canvas.edges.value[0].source, outside.id)
+  assert.equal(group.type, GROUP_NODE)
+  assert.equal(group.extent, undefined)
+  assert.equal(child.parentNode, group.id)
+  assert.equal(child.position.x + group.position.x, first.position.x)
+  assert.equal(child.position.y + group.position.y, first.position.y)
+  const saved = JSON.parse(JSON.stringify(canvas.nodes.value.map(canvas.persistedNode)))
+  assert.equal(saved[2].parentNode, group.id)
+  const restored = canvas.restoreNode({ ...saved[0], extent: 'parent' })
+  assert.equal(restored.extent, undefined)
+  assert.deepEqual(restored.dimensions, { width: 568, height: 246 })
+
+  canvas.undo()
+  assert.deepEqual(canvas.nodes.value.map(node => node.id), [outside.id, first.id, second.id])
+  canvas.redo()
+  canvas.nodes.value = saved.map(canvas.restoreNode)
+  canvas.nodes.value.find(node => node.id === second.id).selected = true
+  assert.equal(canvas.canUngroup.value, true)
+  canvas.ungroupSelection()
+  assert.equal(canvas.nodes.value.length, 3)
+  assert.deepEqual(canvas.nodes.value.find(node => node.id === first.id).position, first.position)
+  assert.deepEqual(canvas.nodes.value.find(node => node.id === second.id).position, second.position)
+  assert.ok(canvas.nodes.value.every(node => !node.parentNode))
+})
+
+test('粘贴媒体创建带有输出的节点，输入区和画布首页不拦截粘贴', async () => {
+  const calls = []
+  const canvas = canvasSetup({
+    uploadInputImage: async file => {
+      calls.push(file.name)
+      return { id: calls.length, asset_type: file.type.startsWith('video/') ? 'video' : 'picture' }
+    },
+    authFetch: async () => ({ ok: true, json: async () => ({ assets: [] }) }),
+  })
+  let prevented = 0
+  const event = {
+    preventDefault: () => { prevented++ },
+    clipboardData: { files: [{ type: 'image/png', name: '截图.png' }, { type: 'video/mp4', name: '录像.mp4' }, { type: 'text/plain', name: '文本.txt' }] },
+  }
+  await canvas.paste(event)
+  canvas.homeMode.value = false
+  await canvas.paste({ ...event, target: { closest: () => true } })
+  await canvas.paste({ ...event, clipboardData: { files: [] } })
+  assert.equal(prevented, 0)
+  await canvas.paste(event)
+  assert.equal(prevented, 1)
+  assert.deepEqual(calls, ['截图.png', '录像.mp4'])
+  assert.ok(canvas.nodes.value[2].position.x - canvas.nodes.value[1].position.x > 220)
+  assert.deepEqual(canvas.nodes.value[1].data.outputs.image.value.assetIds, [1])
+  assert.deepEqual(canvas.nodes.value[2].data.outputs.video.value.assetIds, [2])
+  canvas.undo()
+  canvas.redo()
+  assert.deepEqual(canvas.nodes.value[2].data.outputs.video.value.assetIds, [2])
+})
 
 test('拖线在空白处松手不报错，松手后仍可选择兼容节点并自动连接', () => {
   const canvas = canvasSetup()

@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import CanvasFrames from './CanvasFrames.vue'
 import AiChatComposer from '@/components/AiChatComposer.vue'
 import ChatSkillPicker from '@/components/ChatSkillPicker.vue'
 import AiExecutionTrace from '@/components/AiExecutionTrace.vue'
 import AiBlobWarpAvatar from '@/components/AiBlobWarpAvatar.vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import { IMAGE_ASPECT_RATIOS, VIDEO_ASPECT_RATIOS } from '@/constants/aspectRatios'
-import { X, PlusIcon, Image, Video, LoaderCircle, CircleCheck, CircleAlert, History, Folder, MoreVertical, Pencil, Trash2, ExternalLink } from '@lucide/vue'
+import { PanelsTopLeft, X, PlusIcon, Image, Video, LoaderCircle, CircleCheck, CircleAlert, History, Folder, MoreVertical, Pencil, Trash2, ExternalLink } from '@lucide/vue'
 import { ElMessage, ElInputNumber, ElSlider } from 'element-plus'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
 import { Confirmation, ConfirmationRequest, ConfirmationActions, ConfirmationAction } from '@/components/ai-elements/confirmation'
@@ -623,9 +624,11 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog })
     </header>
 
     <section v-if="homeMode" class="canvas-home-intro" aria-labelledby="canvas-home-title">
-      <p class="canvas-home-kicker">若晴 · AI 画布</p>
-      <h1 id="canvas-home-title">今天要做点什么？</h1>
-      <p>把一句想法交给 AI，它会在画布里整理节点、生成素材并保留完整过程。</p>
+      <div>
+        <h1 id="canvas-home-title">若晴画布</h1>
+        <p>描述一个镜头，或打开画布自由编排。</p>
+      </div>
+      <CanvasFrames class="home-frames" />
     </section>
 
     <div ref="messagesEl" class="ai-panel-messages">
@@ -749,7 +752,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog })
           </button>
           <div v-for="board in boards" :key="board.id" class="canvas-library-card">
             <button type="button" class="canvas-library-main" :disabled="isProcessing || loadingSession || homeLoading" @click="emit('open-canvas', board.id)">
-              <span class="canvas-library-icon">✦</span>
+              <span class="canvas-library-icon"><PanelsTopLeft :size="18" /></span>
               <span class="canvas-library-name">{{ board.name }}</span>
               <span class="canvas-library-date">{{ formatTime(new Date(board.updated_at).toISOString()) }}更新</span>
             </button>
@@ -905,10 +908,15 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog })
   box-shadow: none;
   transform: none;
 }
-.canvas-home-intro { padding: 0 0 28px; }
-.canvas-home-kicker { color: var(--color-muted); font-size: 10px; letter-spacing: .18em; }
-.canvas-home-intro h1 { margin-top: 12px; font-size: clamp(26px, 4vw, 36px); line-height: 1.2; letter-spacing: -.02em; }
-.canvas-home-intro p:last-child { max-width: 520px; margin-top: 14px; color: var(--color-muted); font-size: 14px; line-height: 1.7; }
+.canvas-home-intro { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-bottom: 36px; }
+.canvas-home-intro h1 { font-family: 'STSong', 'Songti SC', 'SimSun', serif; font-size: clamp(36px, 5vw, 58px); font-weight: 500; line-height: 1.25; letter-spacing: .06em; }
+.canvas-home-intro p { margin-top: 16px; color: var(--color-muted); font-size: 15px; line-height: 1.7; }
+.home-frames { width: 43%; }
+@media (max-width: 640px) {
+  .canvas-home-intro { flex-direction: column-reverse; text-align: center; gap: 12px; padding-bottom: 24px; }
+  .canvas-home-intro p { margin-top: 8px; font-size: 13px; }
+  .home-frames { width: 64%; }
+}
 .home-mode .ai-panel-messages { display: none; }
 .home-mode .ai-panel-input { border-top: 0; padding: 0; background: transparent; }
 .home-mode .ai-panel-input :deep([data-slot="input-group"]) { border: 1px solid var(--color-border); border-radius: 22px; background: var(--color-surface); }
@@ -920,19 +928,20 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog })
 .workspace-select { max-width: min(300px, 65vw); min-width: 0; border: 0; border-radius: 8px; padding: 5px 8px; background: transparent; color: var(--color-muted); font-size: 12px; cursor: pointer; }
 .workspace-select:hover, .workspace-select:focus { background: var(--color-surface-soft); color: var(--color-text); }
 .workspace-select:disabled { cursor: default; opacity: .6; }
-.canvas-library { margin-top: 44px; }
-.canvas-library-head { display: flex; align-items: center; gap: 8px; margin: 10px 0 12px; color: var(--color-text); font-size: 14px; font-weight: 600; }
+.canvas-library { margin-top: clamp(36px, 6vh, 68px); }
+.canvas-library-head { display: flex; align-items: center; gap: 8px; margin: 10px 0 20px; color: var(--color-text); font-size: 16px; font-weight: 600; }
 .canvas-library-count { color: var(--color-muted); font-size: 11px; font-weight: 400; }
-.canvas-library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-.canvas-library-card { position: relative; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 7px; padding: 14px; border: 1px solid var(--color-border); border-radius: 14px; background: rgba(var(--color-white-rgb), .035); color: var(--color-text); text-align: left; transition: border-color .2s, background .2s, transform .2s; }
+.canvas-library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(158px, 100%), 1fr)); gap: 14px; }
+.canvas-library-card { position: relative; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 7px; padding: 18px; border: 1px solid var(--color-border); border-radius: 16px; background: var(--color-surface); color: var(--color-text); text-align: left; transition: border-color .2s, background .2s, transform .2s; }
 .canvas-library-card:hover, .canvas-library-card:focus-visible { border-color: var(--color-border-strong); background: var(--color-surface-soft); transform: translateY(-2px); }
-.canvas-library-create { font: inherit; cursor: pointer; }
+.canvas-library-create { font: inherit; cursor: pointer; border-style: dashed; border-color: var(--color-border-strong); background: transparent; }
+.canvas-library-create .canvas-library-icon { color: var(--color-info); }
 .canvas-library-create:disabled { opacity: .5; cursor: not-allowed; transform: none; }
 .canvas-library-main { display: flex; min-width: 0; width: 100%; flex-direction: column; align-items: flex-start; gap: 7px; border: 0; padding: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .canvas-library-menu { position: absolute; top: 8px; right: 8px; display: grid; width: 28px; height: 28px; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--color-muted); cursor: pointer; transition: background .2s, color .2s; }
 .canvas-library-menu:hover { background: var(--color-surface-soft); color: var(--color-text); }
-.canvas-library-icon { display: grid; width: 27px; height: 27px; place-items: center; border-radius: 8px; background: rgba(var(--color-white-rgb), .08); color: var(--color-muted); font-size: 13px; }
-.canvas-library-name { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.canvas-library-icon { display: grid; height: 28px; margin-bottom: 16px; place-items: center; color: var(--color-primary); }
+.canvas-library-name { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 500; }
 .canvas-library-date, .canvas-library-empty { color: var(--color-muted); font-size: 11px; }
 .canvas-library-empty { padding: 12px 0 4px; }
 .canvas-menu-content { min-width: 132px; }

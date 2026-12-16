@@ -236,8 +236,8 @@ function handleCommand(command: string) {
         </template>
       </div>
       <div v-else class="node-empty">
-        <span>{{ generating ? '创作从这里开始' : isDepth ? (depthInput?.type === 'video' ? '已选择视频' : depthInput ? '已选择图片' : '连接节点或选择图片、视频') : '从资产库选择素材' }}</span>
-        <small v-if="!isDepth">{{ generating ? '连接参考素材，或直接输入描述' : '素材沿用现有资产库' }}</small>
+        <component :is="isVideo ? Video : Image" :size="24" :stroke-width="1.4" aria-hidden="true" />
+        <span>{{ generating ? (isVideo ? '输入描述生成视频' : '输入描述生成图片') : isDepth ? (depthInput?.type === 'video' ? '已选择视频' : depthInput ? '已选择图片' : '连接图片或视频') : '从素材库选择' }}</span>
       </div>
       <p v-if="data.task?.error" class="node-error" role="alert">{{ data.task.error }}</p>
       <p v-if="data.task?.warning" class="node-error node-warning" role="status">{{ data.task.warning }}</p>
@@ -387,9 +387,14 @@ function handleCommand(command: string) {
   --el-card-border-color: var(--color-border);
   --el-card-bg-color: var(--color-surface-base);
   min-height: 100px;
+  border-radius: 16px;
+  box-shadow: 0 8px 24px rgba(var(--color-black-rgb), .18);
 }
+.node-card :deep(.el-textarea__inner) { padding: 10px; line-height: 1.7; resize: none; box-shadow: none; border-radius: 10px; }
+
 .canvas-node.selected :deep(.el-card) {
-  border-color: color-mix(in srgb, var(--color-primary) 50%, var(--color-border));
+  border-color: var(--color-info);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-info) 14%, transparent);
 }
 
 .node-loading {
@@ -410,7 +415,6 @@ function handleCommand(command: string) {
 @media (prefers-reduced-motion: reduce) { .loading-icon { animation: none; } }
 
 .node-empty { min-height: 120px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 10px; color: var(--color-muted); font-size: 13px; }
-.node-empty small { color: var(--color-faint); font-size: 11px; }
 .node-media { max-height: 360px; overflow: auto; display: grid; gap: 6px; }
 .node-media img, .node-media video { display: block; width: 100%; max-height: 300px; object-fit: contain; border-radius: 6px; }
 .node-video { position: relative; }
@@ -456,7 +460,7 @@ function handleCommand(command: string) {
 .canvas-node.selected .resize-corner { opacity: .55; }
 .resize-corner:focus-visible { opacity: 1; outline: 1px solid var(--color-primary); }
 
-.node-settings { position: absolute; top: calc(100% + 12px); left: 50%; transform: translateX(-50%); width: 420px; max-width: 80vw; padding: 12px; display: grid; gap: 12px; border: 1px solid var(--color-border); border-radius: 12px; background: color-mix(in srgb, var(--color-surface-base) 94%, transparent); backdrop-filter: blur(18px); box-shadow: var(--shadow-soft); z-index: 10; }
+.node-settings { position: absolute; top: calc(100% + 12px); left: 50%; transform: translateX(-50%); width: 420px; max-width: 80vw; padding: 16px; display: grid; gap: 14px; border: 1px solid var(--color-border); border-radius: 16px; background: color-mix(in srgb, var(--color-surface-base) 94%, transparent); backdrop-filter: blur(18px); box-shadow: var(--shadow-soft); z-index: 10; }
 .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .ratio-field { grid-column: span 2; display: grid; gap: 5px; color: var(--color-muted); font-size: 11px; }
 .prompt-tools { display: flex; justify-content: flex-end; align-items: center; gap: 6px; margin-top: -8px; }

@@ -11,7 +11,8 @@ export async function arrangeCanvas(flow: ReturnType<typeof useVueFlow>, signal?
   await nextTick()
   signal?.throwIfAborted()
 
-  const nodes = flow.getNodes.value
+  // 整理时将组视为整体，子节点继续使用组内坐标。
+  const nodes = flow.getNodes.value.filter(node => !node.parentNode)
   const snapshot = nodes.map(node => ({ id: node.id, position: { ...node.position } }))
   if (!nodes.length) return { snapshot, arranged: false }
 
@@ -33,7 +34,9 @@ export async function arrangeCanvas(flow: ReturnType<typeof useVueFlow>, signal?
   graph.setDefaultEdgeLabel(() => ({}))
   nodes.forEach(node => graph.setNode(node.id, { width: node.dimensions.width, height: node.dimensions.height }))
   flow.getEdges.value.forEach(edge => {
-    if (edge.source !== edge.target) graph.setEdge(edge.source, edge.target)
+    const source = edge.sourceNode?.parentNode ?? edge.source
+    const target = edge.targetNode?.parentNode ?? edge.target
+    if (source !== target) graph.setEdge(source, target)
   })
 
   // 以连通分组分行排布，保持每条流程完整。

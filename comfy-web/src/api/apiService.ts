@@ -213,7 +213,7 @@ export async function deleteApiModel(modelId: string): Promise<void> {
 // ── Input Image Upload ────────────────────────────────────────────────────
 
 // 上传参考图到后端资产库，返回资产 id 和存储路径
-export async function uploadInputImage(file: File): Promise<{ id: number; location: string }> {
+export async function uploadInputImage(file: File): Promise<{ id: number; location: string; asset_type: 'picture' | 'video' }> {
   const form = new FormData()
   form.append('file', file)
   const res = await authFetch(`${BASE}/upload/file`, { method: 'POST', headers: getAuthHeader(), body: form })
