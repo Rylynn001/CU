@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow, type NodeProps } from '@vue-flow/core'
-import { ArrowUp, Box, ChevronDown, CircleDashed, CircleDot, Expand, FileText, Image, Video, Loader2, Play } from '@lucide/vue'
+import { ArrowUp, Box, ChevronDown, CircleDashed, CircleDot, Expand, FileText, FolderOpen, Image, Video, Loader2, Play } from '@lucide/vue'
 import { ElButton, ElInput, ElSelect, ElOption, ElInputNumber, ElSwitch, ElCard, ElDropdown, ElDropdownMenu, ElDropdownItem, ElSlider, ElPopover, ElDialog } from 'element-plus'
 import { DEPTH_NODE_DEFAULTS, DIRECTOR_NODE, GROUP_NODE, canvasActionsKey, canvasReferences, type CanvasAsset, type CanvasNodeData } from '../services/canvasGraph'
 import mediaReferenceInput from './mediaReferenceInput.vue'
@@ -68,6 +68,18 @@ const media = computed<CanvasAsset[]>(() => Object.values(props.data.outputs).fl
 
 function previewMedia(asset = media.value.find(item => item.url)) {
   if (asset?.url) actions.preview(asset)
+}
+
+function playVideoPreview(event: MouseEvent) {
+  const video = (event.currentTarget as HTMLElement).querySelector('video')
+  if (video) void video.play().catch(() => {})
+}
+
+function pauseVideoPreview(event: MouseEvent) {
+  const video = (event.currentTarget as HTMLElement).querySelector('video')
+  if (!video) return
+  video.pause()
+  if (video.readyState > 0) video.currentTime = 0
 }
 
 function isHandleConnected(handle: CanvasNodeData['handles'][number]) {
@@ -240,10 +252,10 @@ function handleCommand(command: string) {
         </div>
         <div v-if="media.length" class="node-media">
           <template v-for="asset in media" :key="asset.id">
-            <div v-if="asset.url && asset.type === 'video'" class="node-video">
+            <div v-if="asset.url && asset.type === 'video'" class="node-video" @mouseenter="playVideoPreview" @mouseleave="pauseVideoPreview">
               <video :src="asset.url" muted playsinline preload="metadata" @loadedmetadata="refreshBounds" @dblclick.stop="previewMedia(asset)" />
               <button v-if="!busy" type="button" class="node-video-play nodrag nopan" title="播放视频" aria-label="播放视频" @pointerdown.stop @mousedown.stop @click.stop="previewMedia(asset)" @dblclick.stop>
-                <Play :size="20" fill="currentColor" aria-hidden="true" />
+              <Play :size="16" fill="currentColor" aria-hidden="true" />
               </button>
             </div>
             <img v-else-if="asset.url" :src="asset.url" alt="节点图片" draggable="false" @load="refreshBounds" @dblclick.stop="previewMedia(asset)" />
@@ -257,8 +269,8 @@ function handleCommand(command: string) {
       </div>
       <p v-if="!busy && data.task?.error" class="node-error" role="alert">{{ data.task.error }}</p>
       <p v-if="!busy && data.task?.warning" class="node-error node-warning" role="status">{{ data.task.warning }}</p>
-      <div v-if="!generating && !isText && !isDirector" class="nodrag node-footer">
-        <ElButton size="small" :disabled="isDepth && busy" @click="actions.pick(id)">选择素材</ElButton>
+      <div v-if="!isDepth && !generating && !isText && !isDirector" class="nodrag node-footer">
+        <ElButton size="small" circle aria-label="选择素材" title="选择素材" @click="actions.pick(id)"><FolderOpen :size="15" aria-hidden="true" /></ElButton>
       </div>
     </ElCard>
     <button
@@ -296,9 +308,9 @@ function handleCommand(command: string) {
     </template>
     <section v-if="generating && isParameterNode" class="node-composer nodrag nopan nowheel" @keydown.stop @dblclick.stop>
       <div class="composer-prompt">
-        <mediaReferenceInput v-model="data.prompt" :items="references" :disabled="busy" :rows="2" />
+        <mediaReferenceInput v-model="data.prompt" :items="references" :disabled="busy" :rows="4" />
         <ElTooltip content="展开编辑提示词" placement="top">
-          <button type="button" class="expand-prompt" aria-label="展开编辑提示词" :disabled="busy" @click="openPromptEditor">
+          <button type="button" class="expand-prompt" aria-label="展开编辑提示词" :disabled="busy" @pointerdown.stop @mousedown.stop @click.stop="openPromptEditor">
             <Expand :size="15" aria-hidden="true" />
           </button>
         </ElTooltip>
@@ -494,17 +506,18 @@ function handleCommand(command: string) {
   transform: translate(-50%, -50%);
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 24px;
+  height: 24px;
   padding: 0;
-  border: 1px solid rgba(var(--color-white-rgb), 0.7);
+  border: 0;
   border-radius: 50%;
-  background: rgba(var(--color-black-rgb), 0.55);
+  background: transparent;
   color: var(--color-white);
   cursor: pointer;
+  transition: opacity .15s;
 }
-.node-video-play:hover { background: rgba(var(--color-black-rgb), 0.75); }
-.node-video-play:focus-visible { outline: 2px solid var(--color-white); outline-offset: 3px; }
+.node-video:hover .node-video-play { opacity: 0; pointer-events: none; }
+.node-video-play:focus-visible { opacity: 1; pointer-events: auto; outline: 2px solid var(--color-white); outline-offset: 3px; }
 .media-missing { padding: 30px 10px; color: var(--color-muted); font-size: 12px; }
 .node-footer { padding-top: 6px; display: flex; justify-content: flex-end; }
 .node-error { color: var(--color-danger); font-size: 12px; padding: 8px; overflow-wrap: anywhere; }
@@ -548,7 +561,7 @@ function handleCommand(command: string) {
 .composer-prompt { position: relative; }
 .composer-prompt :deep(.mention-textarea) { background: transparent; }
 .composer-prompt :deep(.el-textarea__inner) {
-  min-height: 58px !important;
+  min-height: 112px !important;
   padding: 10px 38px 8px 10px;
   resize: none;
   line-height: 1.5;
@@ -557,6 +570,7 @@ function handleCommand(command: string) {
   position: absolute;
   top: 5px;
   right: 5px;
+  z-index: 2;
   display: grid;
   place-items: center;
   width: 28px;
