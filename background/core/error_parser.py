@@ -1,6 +1,7 @@
 """第三方 API 错误转换器"""
 import re
 import logging
+import httpx
 from .errors import ProviderError
 
 logger = logging.getLogger(__name__)
@@ -19,6 +20,9 @@ def parse_ark_response_error(error_code: str, error_message: str) -> str:
     # 版权/侵权相关
     if 'copyright' in error_code.lower() or 'copyright' in error_message.lower():
         return '内容可能涉及版权问题，请修改提示词后重试'
+
+    if error_code == 'InputImageSensitiveContentDetected.PrivacyInformation':
+        return '方舟检测到参考图可能含真人，无法生成视频。请更换不含真人形象的参考图。'
 
     # 敏感内容/违规
     if 'sensitive' in error_code.lower() or 'policy' in error_code.lower():
@@ -137,6 +141,17 @@ def parse_openai_error(exc: Exception, provider: str = 'openai') -> ProviderErro
 
 def parse_ark_error(exc: Exception) -> ProviderError:
     """解析火山引擎 Ark 错误"""
+    if isinstance(exc, httpx.HTTPStatusError):
+        try:
+            body = exc.response.json()
+        except ValueError:
+            body = None
+        error = body.get('error') if isinstance(body, dict) else None
+        if isinstance(error, dict) and error.get('code'):
+            code = str(error['code'])
+            message = str(error.get('message') or '')
+            return ProviderError(parse_ark_response_error(code, message), provider='ark',
+                                 detail=f'{code}: {message}')
     return parse_openai_error(exc, provider='ark')
 
 

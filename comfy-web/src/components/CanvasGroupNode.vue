@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { useVueFlow, type NodeProps } from '@vue-flow/core'
-import { Group } from '@lucide/vue'
+import { Handle, Position, useVueFlow, type NodeProps } from '@vue-flow/core'
+import { Group, ListEnd } from '@lucide/vue'
 
 const props = defineProps<NodeProps<{ label: string }>>()
 const { getNodes, updateNode } = useVueFlow()
@@ -57,6 +57,10 @@ function cancelEdit() {
       <span v-else class="canvas-group-title-text" title="双击重命名">{{ data.label }}</span>
       <span class="group-count">{{ childCount }}</span>
     </div>
+    <Handle id="batch" type="source" :position="Position.Right" class="group-output"
+      title="拖动以连接组内图片和视频" aria-label="批量连接组内资产">
+      <ListEnd :size="16" aria-hidden="true" />
+    </Handle>
   </div>
 </template>
 
@@ -76,6 +80,19 @@ function cancelEdit() {
 }
 .canvas-group-title { display: flex; align-items: center; gap: 8px; height: 22px; font-size: 13px; font-weight: 600; }
 .canvas-group-title-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.group-output {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  right: -6px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 50%;
+  background: var(--color-surface-base);
+  color: var(--color-text);
+}
+.group-output svg { pointer-events: none; }
+.group-output:hover, .group-output.connecting { color: var(--color-info); border-color: currentColor; }
 .group-count { color: var(--color-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
 .canvas-group-title-input { min-width: 0; padding: 2px 6px; border: 1px solid var(--color-info); border-radius: 5px; font: inherit; color: var(--color-text); background: var(--color-surface-base); }
 </style>

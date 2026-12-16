@@ -207,7 +207,7 @@ function restoreNode(node: CanvasNode) {
   return {
     ...node, selected: false,
     extent: node.parentNode ? node.extent : undefined,
-    ...(node.type === GROUP_NODE ? { dimensions: { width: node.width, height: node.height } } : {}),
+    ...(node.type === GROUP_NODE ? { connectable: true, dimensions: { width: node.width, height: node.height } } : {}),
   }
 }
 
@@ -221,6 +221,9 @@ function normalizeNode(node: CanvasNode) {
       max_frames: previous?.max_frames ?? DEPTH_NODE_DEFAULTS.max_frames,
     }
     node.data.handles = DEPTH_NODE_HANDLES.map(handle => ({ ...handle }))
+    const outputs = node.data.outputs
+    const depth = outputs.depth ?? outputs.video ?? outputs.image
+    node.data.outputs = depth ? { depth } : {}
     delete node.data.task
     return
   }
@@ -296,6 +299,11 @@ async function openBoard(id: number, preparing = false) {
     nodes.value = (board.document.nodes as unknown as CanvasNode[]).map(restoreNode)
     nodes.value.forEach(normalizeNode)
     edges.value = board.document.edges as unknown as CanvasEdge[]
+    // 旧画布按图片和视频分别保存端口，统一指向同一个深度结果。
+    const depthIds = new Set(nodes.value.filter(node => node.type === 'remote-depthNode').map(node => node.id))
+    for (const edge of edges.value) {
+      if (depthIds.has(edge.source)) edge.sourceHandle = 'depth'
+    }
     viewport.value = board.document.viewport
     name.value = board.name
     activeId.value = id
@@ -462,7 +470,6 @@ function groupSelection() {
     width: right - left,
     height: bottom - top,
     data: { label: '节点组', prompt: '', model: '', parameters: {}, handles: [], outputs: {} },
-    connectable: false,
   }
   rememberCurrentGraph()
   const children = nodes.value.map((node): CanvasNode => node.selected ? {
@@ -494,9 +501,35 @@ function ungroupSelection() {
   pushHistory()
 }
 
+function resolveConnections(connection: Connection): Connection[] {
+  const { source, target, sourceHandle } = connection
+  if (sourceHandle !== 'batch') return validConnection(connection, nodes.value, edges.value) ? [connection] : []
+
+  const destination = nodes.value.find(node => node.id === target)
+  if (!destination || destination.parentNode === source) return []
+  const isDepth = destination.type === 'remote-depthNode'
+  if (isDepth && edges.value.some(edge => edge.target === target)) return []
+  const connections: Connection[] = []
+  for (const child of nodes.value) {
+    if (child.parentNode !== source || child.data.task?.state === 'pending' || submitting.has(child.id)) continue
+    for (const [port, output] of Object.entries(child.data.outputs)) {
+      if (typeof output.value === 'string' || !output.value.assetIds.length) continue
+      const candidate = { ...connection, source: child.id, sourceHandle: port }
+      if (!validConnection(candidate, nodes.value, edges.value)) continue
+      // 深度图一次只能处理一个素材，单个输出也可能包含多张图。
+      if (isDepth && (connections.length || output.value.assetIds.length > 1)) return []
+      connections.push(candidate)
+    }
+  }
+  return connections
+}
+
 function connect(connection: Connection) {
-  if (!canEdit.value || !validConnection(connection, nodes.value, edges.value)) return
-  edges.value.push({ ...connection, id: generateCanvasId(), type: 'simplebezier' })
+  if (!canEdit.value) return
+  const connections = resolveConnections(connection)
+  if (!connections.length) return
+  rememberCurrentGraph()
+  edges.value.push(...connections.map(item => ({ ...item, id: generateCanvasId(), type: 'simplebezier' })))
   pendingConnection.value = undefined
   connectionMenu.value = undefined
   pushHistory()
@@ -534,6 +567,11 @@ function connectEnd(event?: MouseEvent | TouchEvent) {
   const point = 'changedTouches' in event ? event.changedTouches[0] : event
   if (!point) return
   const element = window.document.elementFromPoint(point.clientX, point.clientY)
+  if (start.handleId === 'batch') {
+    const target = element?.closest('.vue-flow__node')?.getAttribute('data-id')
+    if (target) connect({ source: start.nodeId, sourceHandle: 'batch', target, targetHandle: 'in' })
+    return
+  }
   if (!element?.closest('.vue-flow__pane')) return
   const position = flow.screenToFlowCoordinate({ x: point.clientX, y: point.clientY })
   connectionMenu.value = { x: point.clientX, y: point.clientY, position, nodeId: start.nodeId, handleId: start.handleId, handleType: start.handleType }
@@ -753,7 +791,7 @@ async function run(id: string) {
       const type = result.asset_type === 'video' ? 'video' : 'image'
       assets.value[result.asset_id] = { id: result.asset_id, type, url: result.url }
       current.data.outputs = {
-        [type]: { dataType: type === 'video' ? 'VIDEO' : 'IMAGE', value: { assetIds: [result.asset_id] } },
+        depth: { dataType: type === 'video' ? 'VIDEO' : 'IMAGE', value: { assetIds: [result.asset_id] } },
       }
       await persist()
       ElMessage.success('深度图已生成')
@@ -915,7 +953,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
       <span class="save-state" role="status" :class="{ failed: saveState.includes('失败') }">{{ uploadBusy ? '上传中…' : saveState }}</span>
     </header>
     <div v-show="!homeMode" class="canvas-workspace" :class="{ 'hand-mode': handMode }" @contextmenu.prevent="contextMenu" @dblclick="($event.target as Element).closest('.vue-flow__pane') && contextMenu($event)" @pointerdown.capture="ignorePaneClick = false" @dragover.prevent="dragover" @drop.prevent="drop">
-      <VueFlow v-model:nodes="nodes" v-model:edges="edges" id="creative-canvas" :node-types="nodeTypes" :default-edge-options="defaultEdgeOptions" :min-zoom="0.2" :max-zoom="8" :pan-on-drag="handMode ? true : [1, 2]" :selection-mode="SelectionMode.Partial" :selection-key-code="!handMode" :select-nodes-on-drag="!handMode" :snap-to-grid="snapEnabled" :snap-grid="[16, 16]" :delete-key-code="null" :zoom-on-double-click="false" :zoom-on-scroll="false" pan-on-scroll zoom-activation-key-code="Control" :nodes-draggable="canEdit" :nodes-connectable="canEdit" :connect-on-click="false" :is-valid-connection="(connection) => validConnection(connection, nodes, edges)" :class="{ 'edges-hidden': !showEdges }" @connect="connect" @connect-start="connectStart" @connect-end="connectEnd" @edge-click="({ event, edge }) => showEdgeDisconnect(event, edge.id)" @move-end="({ flowTransform }) => viewport = flowTransform" @pane-click="paneClick">
+      <VueFlow v-model:nodes="nodes" v-model:edges="edges" id="creative-canvas" :node-types="nodeTypes" :default-edge-options="defaultEdgeOptions" :min-zoom="0.2" :max-zoom="8" :pan-on-drag="handMode ? true : [1, 2]" :selection-mode="SelectionMode.Partial" :selection-key-code="!handMode" :select-nodes-on-drag="!handMode" :snap-to-grid="snapEnabled" :snap-grid="[16, 16]" :delete-key-code="null" :zoom-on-double-click="false" :zoom-on-scroll="false" pan-on-scroll zoom-activation-key-code="Control" :nodes-draggable="canEdit" :nodes-connectable="canEdit" :connect-on-click="false" :is-valid-connection="(connection) => resolveConnections(connection).length > 0" :class="{ 'edges-hidden': !showEdges }" @connect="connect" @connect-start="connectStart" @connect-end="connectEnd" @edge-click="({ event, edge }) => showEdgeDisconnect(event, edge.id)" @move-end="({ flowTransform }) => viewport = flowTransform" @pane-click="paneClick">
         <Background :gap="24" :size="1.1" pattern-color="var(--color-border)" />
         <MiniMap v-if="showMap && nodes.length" class="canvas-map" pannable zoomable :width="180" :height="120" />
       </VueFlow>
@@ -1074,6 +1112,9 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
 .chat-toggle { top: 22px; right: 24px; height: 48px; gap: 9px; padding: 0 18px; font-size: 13px; }
 .chat-toggle:hover, .chat-toggle[aria-expanded=true] { border-color: var(--color-border-strong); }
 .canvas-workspace { position: relative; width: 100%; height: 100%; min-height: 0; container-type: inline-size; }
+.canvas-workspace:not(.hand-mode) :deep(.vue-flow__pane:not(.dragging)),
+.canvas-workspace:not(.hand-mode) :deep(.vue-flow__node:not(.dragging)),
+.canvas-workspace:not(.hand-mode) :deep(.vue-flow__nodesselection-rect:not(.dragging)) { cursor: default; }
 .canvas-workspace.hand-mode :deep(.vue-flow__pane) { cursor: grab; }
 .canvas-workspace.hand-mode :deep(.vue-flow__pane:active) { cursor: grabbing; }
 .canvas-workspace.hand-mode :deep(.vue-flow__node) { pointer-events: none; }

@@ -8,8 +8,7 @@ export type CanvasParameterValue = string | number | boolean
 export const DEPTH_NODE_DEFAULTS = { process_res: 504, frame_stride: 1, max_frames: 300 }
 export const DEPTH_NODE_HANDLES: CanvasHandle[] = [
   { id: 'in', type: 'target', dataType: ['IMAGE', 'VIDEO'], label: '输入图片或视频' },
-  { id: 'image', type: 'source', dataType: 'IMAGE', label: '深度图片输出' },
-  { id: 'video', type: 'source', dataType: 'VIDEO', label: '深度视频输出' },
+  { id: 'depth', type: 'source', dataType: ['IMAGE', 'VIDEO'], label: '深度图输出' },
 ]
 
 export type MediaType = 'IMAGE' | 'VIDEO' | 'STRING'
@@ -133,10 +132,12 @@ export function makeNode(type: string, position: { x: number; y: number }): Canv
 
 export function validConnection(connection: Connection & { id?: string }, nodes: CanvasNode[], edges: CanvasEdge[]): boolean {
   if (connection.source === connection.target) return false
-  const source = nodes.find(node => node.id === connection.source)?.data?.handles.find(handle => handle.id === connection.sourceHandle && handle.type === 'source')
+  const sourceNode = nodes.find(node => node.id === connection.source)
+  const source = sourceNode?.data.handles.find(handle => handle.id === connection.sourceHandle && handle.type === 'source')
   const target = nodes.find(node => node.id === connection.target)?.data?.handles.find(handle => handle.id === connection.targetHandle && handle.type === 'target')
   if (!source || !target) return false
-  const sourceTypes = Array.isArray(source.dataType) ? source.dataType : [source.dataType]
+  const sourceType = sourceNode?.data.outputs[source.id]?.dataType ?? source.dataType
+  const sourceTypes = Array.isArray(sourceType) ? sourceType : [sourceType]
   const targetTypes = Array.isArray(target.dataType) ? target.dataType : [target.dataType]
   if (!sourceTypes.some(type => targetTypes.includes(type))) return false
   if (edges.some(edge => edge.id !== connection.id && edge.source === connection.source && edge.target === connection.target && edge.sourceHandle === connection.sourceHandle && edge.targetHandle === connection.targetHandle)) return false
@@ -161,6 +162,9 @@ export function collectInputs(nodeId: string, nodes: CanvasNode[], edges: Canvas
     const output = node?.data?.outputs[edge.sourceHandle ?? '']
     if (!output) throw new Error(`“${node?.data?.label ?? '上游节点'}”暂无输出，请先生成或选择素材`)
     if (node?.data?.task?.state === 'pending') throw new Error('上游节点正在生成，请等待完成')
+    if (output.dataType === 'VIDEO' && nodes.find(node => node.id === nodeId)?.type === 'remote-imageGenerationNode') {
+      throw new Error('图片生成节点不支持视频参考素材')
+    }
     if (typeof output.value === 'string') texts.push(output.value)
     else assetIds.push(...output.value.assetIds)
   }

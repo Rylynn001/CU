@@ -147,6 +147,36 @@ test('画布历史和模型切换保留所选比例，清理旧尺寸字段', ()
   assert.deepEqual(node.data.parameters, { aspect_ratio: '3:2', image_size: '2K' })
 })
 
+test('组输出展开成可用素材的独立连线，跳过空节点、重复和不兼容素材，支持整批撤销', () => {
+  const canvas = canvasSetup()
+  const picture = canvas.nodes.value[0]
+  const video = makeNode('remote-videoNode', { x: 0, y: 300 })
+  const empty = makeNode('remote-imageNode', { x: 0, y: 600 })
+  const target = makeNode('remote-videoGenerationNode', { x: 500, y: 0 })
+  const imageTarget = makeNode('remote-imageGenerationNode', { x: 500, y: 300 })
+  picture.data.outputs.image = { dataType: 'IMAGE', value: { assetIds: [1, 2] } }
+  video.data.outputs.video = { dataType: 'VIDEO', value: { assetIds: [3] } }
+  picture.selected = video.selected = empty.selected = true
+  canvas.nodes.value.push(video, empty, target, imageTarget)
+  canvas.groupSelection()
+  const group = canvas.nodes.value[0]
+  assert.equal(canvas.restoreNode({ ...group, connectable: false }).connectable, true)
+  const connectTo = node => canvas.connect({ source: group.id, sourceHandle: 'batch', target: node.id, targetHandle: 'in' })
+  connectTo(target)
+  connectTo(target)
+  assert.equal(canvas.edges.value.length, 2)
+  assert.deepEqual(collectInputs(target.id, canvas.nodes.value, canvas.edges.value).assetIds, [1, 2, 3])
+  canvas.undo()
+  assert.equal(canvas.edges.value.length, 0)
+  canvas.redo()
+  const depth = makeNode('remote-depthNode', { x: 500, y: 600 })
+  canvas.nodes.value.push(depth)
+  connectTo(depth)
+  assert.equal(canvas.edges.value.length, 2)
+  connectTo(imageTarget)
+  assert.deepEqual(collectInputs(imageTarget.id, canvas.nodes.value, canvas.edges.value).assetIds, [1, 2])
+})
+
 test('打开旧画布时移除深度图轮询状态，保留旧视频输出并补齐 DV3 参数', () => {
   const { normalizeNode } = canvasSetup()
   const node = makeNode('remote-depthNode', { x: 0, y: 0 })
@@ -156,9 +186,9 @@ test('打开旧画布时移除深度图轮询状态，保留旧视频输出并�
   node.data.outputs.video = { dataType: 'VIDEO', value: { assetIds: [42] } }
   normalizeNode(node)
   assert.deepEqual(node.data.parameters, { process_res: 700, frame_stride: 1, max_frames: 300 })
-  assert.deepEqual(node.data.handles.map(handle => handle.id), ['in', 'image', 'video'])
+  assert.deepEqual(node.data.handles.map(handle => handle.id), ['in', 'depth'])
   assert.equal(node.data.task, undefined)
-  assert.deepEqual(node.data.outputs.video.value.assetIds, [42])
+  assert.deepEqual(node.data.outputs.depth.value.assetIds, [42])
 })
 
 test('深度图同步请求只发送相应参数，等待期间禁用生成并把结果保存到对应端口', async () => {
@@ -186,7 +216,7 @@ test('深度图同步请求只发送相应参数，等待期间禁用生成并�
     await running
     assert.equal(setup.submitting.has(node.id), false)
     assert.equal(node.data.task, undefined)
-    assert.deepEqual(node.data.outputs, { [type]: { dataType: type.toUpperCase(), value: { assetIds: [42] } } })
+    assert.deepEqual(node.data.outputs, { depth: { dataType: type.toUpperCase(), value: { assetIds: [42] } } })
   }
 })
 

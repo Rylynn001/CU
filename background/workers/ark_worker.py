@@ -31,13 +31,12 @@ async def process_txt2video(task: dict) -> None:
     """异步提交视频生成任务到 Ark(支持文生视频和图生视频)"""
     task_id = task['task_id']
     redis_client = _get_redis()
+    input_asset_ids = task.get('input_asset_ids', [])
+    task_type_label = '视频生成(图生)' if input_asset_ids else '视频生成(文生)'
 
     try:
         redis_client.setex(f"task:{task_id}:status", 3600, 'processing')
 
-        input_asset_ids = task.get('input_asset_ids', [])
-        has_input_images = bool(input_asset_ids)
-        task_type_label = '视频生成(图生)' if has_input_images else '视频生成(文生)'
         product_parameters = normalize_parameters('video', task.get('parameters') or {})
         aspect_ratio = product_parameters['aspect_ratio']
         parameters = provider_parameters('video', 'ark', task['model'], product_parameters)
@@ -53,16 +52,12 @@ async def process_txt2video(task: dict) -> None:
                 status='processing',
             )
 
-        api_key_masked = task['api_key'][:8] + '***' if len(task.get('api_key', '')) > 8 else '(empty or too short)'
-        logger.info(f'[{task_id}] Worker 收到任务: model={task.get("model")}, '
-                    f'provider={task.get("provider")}, api_key={api_key_masked}, '
-                    f'base_url={task.get("base_url")}, '
-                    f'ratio={task.get("ratio")}, resolution={task.get("resolution")}, '
-                    f'duration={task.get("duration")}, input_asset_ids={input_asset_ids}, '
-                    f'prompt={task.get("prompt", "")[:50]}...')
+        logger.info('[%s] Ark 视频参数: model=%s, ratio=%s, resolution=%s, duration=%s, input_asset_ids=%s',
+                    task_id, task['model'], parameters['ratio'], parameters.get('resolution'),
+                    parameters.get('duration'), input_asset_ids)
 
         # 处理有参考素材的情况
-        if has_input_images:
+        if input_asset_ids:
             import asyncio
             import oss2
             import time
@@ -179,13 +174,11 @@ async def process_txt2video(task: dict) -> None:
     except Exception as e:
         provider_error = parse_provider_error(e, 'ark')
 
-        logger.error(
-            f'[{task_id}] 提交 Ark {task_type_label}失败: {provider_error.message}',
-            extra={'detail': provider_error.detail}
-        )
+        logger.error('[%s] 提交 Ark %s失败: %s | %s', task_id, task_type_label,
+                     provider_error.message, provider_error.detail)
 
         history_id = task.get('history_id')
-        error_message = f"{provider_error.message} | {provider_error.detail}"
+        error_message = provider_error.message
 
         try:
             if history_id:

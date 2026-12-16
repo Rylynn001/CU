@@ -16,15 +16,21 @@ test('端口类型限制参考素材，拒绝自连接、重复连接和环路',
   assert.equal(validConnection({ source: second.id, sourceHandle: 'image', target: image.id, targetHandle: 'in' }, [...nodes, second], [{ id: 'forward', source: image.id, sourceHandle: 'image', target: second.id, targetHandle: 'in' }]), false)
 })
 
-test('深度图节点接收图片和视频，并提供各自的输出端口', () => {
+test('深度图节点共用一个输出端口，按实际结果校验下游类型', () => {
   const source = makeNode('remote-videoNode', { x: 0, y: 0 })
   const image = makeNode('remote-imageNode', { x: 0, y: 200 })
   const depth = makeNode('remote-depthNode', { x: 400, y: 0 })
   assert.deepEqual(depth.data.handles.find(handle => handle.type === 'target').dataType, ['IMAGE', 'VIDEO'])
-  assert.deepEqual(depth.data.handles.filter(handle => handle.type === 'source').map(handle => [handle.id, handle.dataType]), [['image', 'IMAGE'], ['video', 'VIDEO']])
+  assert.deepEqual(depth.data.handles.filter(handle => handle.type === 'source').map(handle => handle.id), ['depth'])
   assert.equal(validConnection({ source: source.id, sourceHandle: 'video', target: depth.id, targetHandle: 'in' }, [source, depth], []), true)
   assert.equal(validConnection({ source: image.id, sourceHandle: 'image', target: depth.id, targetHandle: 'in' }, [image, depth], []), true)
-  assert.equal(validConnection({ source: depth.id, sourceHandle: 'video', target: image.id, targetHandle: 'in' }, [image, depth], []), false)
+  const target = makeNode('remote-imageGenerationNode', { x: 800, y: 0 })
+  const edge = { source: depth.id, sourceHandle: 'depth', target: target.id, targetHandle: 'in' }
+  depth.data.outputs.depth = { dataType: 'IMAGE', value: { assetIds: [9] } }
+  assert.equal(validConnection(edge, [depth, target], []), true)
+  depth.data.outputs.depth.dataType = 'VIDEO'
+  assert.equal(validConnection(edge, [depth, target], []), false)
+  assert.throws(() => collectInputs(target.id, [depth, target], [edge]), /不支持视频/)
 })
 
 test('文本及多个参考资产转换为现有生成接口输入，资产去重且保序', () => {

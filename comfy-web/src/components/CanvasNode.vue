@@ -218,29 +218,33 @@ function handleCommand(command: string) {
         <Box :size="28" aria-hidden="true" />
         <ElButton class="nodrag" @click.stop="actions.openDirector(id)">打开导演台</ElButton>
       </div>
-      <div v-else-if="busy && !media.length" class="node-loading" role="status" aria-label="生成中">
-        <Loader2 class="loading-icon" :size="22" aria-hidden="true" />
-        <span>生成中…</span>
-      </div>
       <ElInput v-else-if="isText" class="nodrag nowheel" type="textarea" :rows="5" :model-value="data.prompt" placeholder="输入文本，连到生成节点作为提示词" @update:model-value="setText" />
-      <div v-else-if="media.length" class="node-media">
-        <template v-for="asset in media" :key="asset.id">
-          <div v-if="asset.url && asset.type === 'video'" class="node-video">
-            <video :src="asset.url" muted playsinline preload="metadata" @loadedmetadata="refreshBounds" @dblclick.stop="previewMedia(asset)" />
-            <button type="button" class="node-video-play nodrag nopan" title="播放视频" aria-label="播放视频" @pointerdown.stop @mousedown.stop @click.stop="previewMedia(asset)" @dblclick.stop>
-              <Play :size="20" fill="currentColor" aria-hidden="true" />
-            </button>
-          </div>
-          <img v-else-if="asset.url" :src="asset.url" alt="节点图片" draggable="false" @load="refreshBounds" @dblclick.stop="previewMedia(asset)" />
-          <div v-else class="media-missing">资产 {{ asset.id }} 暂不可用</div>
-        </template>
+      <div v-else-if="media.length || busy" class="node-preview" :aria-busy="busy">
+        <div v-if="busy" class="node-loading" role="status">
+          <span>
+            <Loader2 class="loading-icon" :size="16" aria-hidden="true" />
+            {{ media.length ? '正在重新生成' : isDepth ? '正在生成深度图' : isVideo ? '正在生成视频' : '正在生成图片' }}
+          </span>
+        </div>
+        <div v-if="media.length" class="node-media">
+          <template v-for="asset in media" :key="asset.id">
+            <div v-if="asset.url && asset.type === 'video'" class="node-video">
+              <video :src="asset.url" muted playsinline preload="metadata" @loadedmetadata="refreshBounds" @dblclick.stop="previewMedia(asset)" />
+              <button v-if="!busy" type="button" class="node-video-play nodrag nopan" title="播放视频" aria-label="播放视频" @pointerdown.stop @mousedown.stop @click.stop="previewMedia(asset)" @dblclick.stop>
+                <Play :size="20" fill="currentColor" aria-hidden="true" />
+              </button>
+            </div>
+            <img v-else-if="asset.url" :src="asset.url" alt="节点图片" draggable="false" @load="refreshBounds" @dblclick.stop="previewMedia(asset)" />
+            <div v-else class="media-missing">资产 {{ asset.id }} 暂不可用</div>
+          </template>
+        </div>
       </div>
       <div v-else class="node-empty">
         <component :is="isVideo ? Video : Image" :size="24" :stroke-width="1.4" aria-hidden="true" />
         <span>{{ generating ? (isVideo ? '输入描述生成视频' : '输入描述生成图片') : isDepth ? (depthInput?.type === 'video' ? '已选择视频' : depthInput ? '已选择图片' : '连接图片或视频') : '从素材库选择' }}</span>
       </div>
-      <p v-if="data.task?.error" class="node-error" role="alert">{{ data.task.error }}</p>
-      <p v-if="data.task?.warning" class="node-error node-warning" role="status">{{ data.task.warning }}</p>
+      <p v-if="!busy && data.task?.error" class="node-error" role="alert">{{ data.task.error }}</p>
+      <p v-if="!busy && data.task?.warning" class="node-error node-warning" role="status">{{ data.task.warning }}</p>
       <div v-if="!generating && !isText && !isDirector" class="nodrag node-footer">
         <ElButton size="small" :disabled="isDepth && busy" @click="actions.pick(id)">选择素材</ElButton>
       </div>
@@ -347,10 +351,8 @@ function handleCommand(command: string) {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13px;
-  cursor: grab;
   user-select: none;
 }
-.node-name:active { cursor: grabbing; }
 .node-name-input {
   flex: 1;
   min-width: 0;
@@ -397,22 +399,49 @@ function handleCommand(command: string) {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-info) 14%, transparent);
 }
 
+.node-preview { position: relative; }
+.node-preview:has(.node-loading:only-child) { min-height: 120px; }
 .node-loading {
-  min-height: 120px;
-  display: flex;
-  flex-direction: column;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 9px;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--color-surface-base) 46%, transparent);
+  animation: nodeReveal 180ms ease-out;
+}
+.node-loading::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 20%, rgba(var(--color-info-rgb), .08) 40%,
+    rgba(var(--color-info-rgb), .28) 52%, transparent 76%);
+  animation: nodeSweep 2.2s ease-in-out infinite;
+}
+.node-loading span {
+  position: relative;
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 10px;
-  color: var(--color-muted);
+  gap: 8px;
+  padding: 8px 13px;
+  border: 1px solid var(--color-border);
+  border-radius: 20px;
+  background: var(--color-surface-base);
+  color: var(--color-text);
   font-size: 13px;
 }
 .loading-icon {
-  color: var(--color-primary);
+  color: var(--color-info);
   animation: nodeLoading 1s linear infinite;
 }
+@keyframes nodeSweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@keyframes nodeReveal { from { opacity: 0; } }
 @keyframes nodeLoading { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .loading-icon { animation: none; } }
+.node-media img, .node-media video { animation: nodeReveal 220ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .loading-icon, .node-loading::before { animation: none; } }
 
 .node-empty { min-height: 120px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 10px; color: var(--color-muted); font-size: 13px; }
 .node-media { max-height: 360px; overflow: auto; display: grid; gap: 6px; }
