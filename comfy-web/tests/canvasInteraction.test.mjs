@@ -266,6 +266,22 @@ test('图片和视频节点未选技能时禁止优化，反推允许空提示�
   }
 })
 
+test('图片和视频预览可以拖动节点，播放按钮保持独立操作', () => {
+  const { descriptor } = parse(readFileSync(new URL('../src/components/CanvasNode.vue', import.meta.url), 'utf8'))
+  const targets = new Map()
+  function visit(node, parentBlocksDrag = false) {
+    const classes = node.props?.find(prop => prop.name === 'class')?.value?.content.split(/\s+/) ?? []
+    const blocksDrag = parentBlocksDrag || classes.includes('nodrag')
+    if (node.tag === 'img' || node.tag === 'video') targets.set(node.tag, blocksDrag)
+    if (classes.includes('node-video-play')) targets.set('play', blocksDrag)
+    if (Array.isArray(node.children)) node.children.forEach(child => visit(child, blocksDrag))
+  }
+  visit(descriptor.template.ast)
+  assert.equal(targets.get('img'), false)
+  assert.equal(targets.get('video'), false)
+  assert.equal(targets.get('play'), true)
+})
+
 test('端口跟随光标，缩放后位移一致，限制最大偏移并在离开时复位', () => {
   const props = { data: makeNode('remote-imageGenerationNode', { x: 0, y: 0 }).data }
   const { moveHandle, resetHandle } = loadSetup('../src/components/CanvasNode.vue', {

@@ -256,15 +256,15 @@ function handleCommand(command: string) {
             {{ media.length ? '正在重新生成' : isDepth ? '正在生成深度图' : isVideo ? '正在生成视频' : '正在生成图片' }}
           </span>
         </div>
-        <div v-if="media.length" class="node-media nodrag nopan">
+        <div v-if="media.length" class="node-media nopan">
           <template v-for="asset in media" :key="asset.id">
-            <div v-if="asset.url && asset.type === 'video'" class="node-video nodrag nopan" @mouseenter="playVideoPreview" @mouseleave="pauseVideoPreview" @dblclick="openMediaPreview($event, asset)">
-              <video class="nodrag nopan" :src="asset.url" muted playsinline preload="metadata" @loadedmetadata="refreshBounds" />
+            <div v-if="asset.url && asset.type === 'video'" class="node-video" @mouseenter="playVideoPreview" @mouseleave="pauseVideoPreview" @dblclick="openMediaPreview($event, asset)">
+              <video :src="asset.url" muted playsinline preload="metadata" @loadedmetadata="refreshBounds" />
               <button v-if="!busy" type="button" class="node-video-play nodrag nopan" title="播放视频" aria-label="播放视频" @pointerdown.stop @mousedown.stop @click.stop="previewMedia(asset)">
               <Play :size="16" fill="currentColor" aria-hidden="true" />
               </button>
             </div>
-            <img v-else-if="asset.url" class="nodrag nopan" :src="asset.url" alt="节点图片" draggable="false" @load="refreshBounds" @dblclick="openMediaPreview($event, asset)" />
+            <img v-else-if="asset.url" :src="asset.url" alt="节点图片" draggable="false" @load="refreshBounds" @dblclick="openMediaPreview($event, asset)" />
             <div v-else class="media-missing">资产 {{ asset.id }} 暂不可用</div>
           </template>
         </div>
