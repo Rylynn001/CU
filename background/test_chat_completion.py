@@ -98,10 +98,10 @@ class ChatCompletionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, {'tool_result': {'reply': '你好！'}, 'is_complete': True})
         self.assertEqual(len(requests), 1)
         self.assertEqual(requests[0]['model'], 'restricted-model')
-        self.assertEqual(requests[0]['max_completion_tokens'], 1024)
+        self.assertEqual(requests[0]['max_completion_tokens'], 8192)
         self.assertNotIn('max_tokens', requests[0])
         self.assertNotIn('temperature', requests[0])
-        self.assertEqual([message['role'] for message in requests[0]['messages']], ['system', 'assistant', 'user'])
+        self.assertEqual([message['role'] for message in requests[0]['messages']], ['system', 'system', 'assistant', 'user'])
         on_usage.assert_awaited_once()
         self.assertEqual(on_usage.await_args.args[0].usage.total_tokens, 15)
 

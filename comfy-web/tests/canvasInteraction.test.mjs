@@ -35,7 +35,7 @@ function canvasSetup(extra = {}) {
     subscribeCanvasTasks: () => () => {},
     watch: noop, provide: noop, onMounted: noop, onBeforeUnmount: noop, onBeforeRouteLeave: noop,
     ...extra,
-  }, ['connectionPaths', 'connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'normalizeNode', 'syncModelParameters', 'run', 'assets', 'activeId', 'submitting', 'groupSelection', 'ungroupSelection', 'persistedNode', 'canUngroup', 'undo', 'redo', 'homeMode', 'paste', 'restoreNode'])
+  }, ['connectionPaths', 'connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'normalizeNode', 'syncModelParameters', 'run', 'assets', 'activeId', 'submitting', 'groupSelection', 'ungroupSelection', 'persistedNode', 'canUngroup', 'undo', 'redo', 'homeMode', 'paste', 'restoreNode', 'openPreview', 'stepPreview', 'previewAsset', 'previewItems'])
   setup.ready.value = true
   setup.nodes.value.push(makeNode('remote-imageGenerationNode', { x: 0, y: 0 }))
   return { ...setup, flow, window }
@@ -264,6 +264,36 @@ test('图片和视频节点未选技能时禁止优化，反推允许空提示�
     await state.optimizePrompt()
     assert.deepEqual(requests.at(-1), ['target', 'image-prompt-reverse'])
   }
+})
+
+test('多图预览从打开的图片开始循环切换，跳过不可用素材', () => {
+  const { openPreview, stepPreview, previewAsset, previewItems, assets } = canvasSetup()
+  assets.value = {
+    1: { id: 1, type: 'image', url: '/first.png' },
+    2: { id: 2, type: 'image', url: '/second.png' },
+    3: { id: 3, type: 'video', url: '/clip.mp4' },
+  }
+  const data = makeNode('remote-imageGenerationNode', { x: 0, y: 0 }).data
+  data.outputs.image = { dataType: 'IMAGE', value: { assetIds: [1, 4, 2] } }
+  data.outputs.video = { dataType: 'VIDEO', value: { assetIds: [3] } }
+  const { previewMedia } = loadSetup('../src/components/CanvasNode.vue', {
+    computed, ref, defineProps: () => ({ data }), inject: () => ({ assets, preview: openPreview }),
+    canvasActionsKey: Symbol(), useVueFlow: () => ({}), watch: () => {}, onBeforeUnmount: () => {},
+  }, ['previewMedia'])
+
+  previewMedia(assets.value[2])
+  assert.deepEqual(previewItems.value.map(item => item.id), [1, 2])
+  assert.equal(previewAsset.value.id, 2)
+  stepPreview(1)
+  assert.equal(previewAsset.value.id, 1)
+  stepPreview(-1)
+  assert.equal(previewAsset.value.id, 2)
+  previewMedia()
+  assert.equal(previewAsset.value.id, 1)
+  previewMedia(assets.value[3])
+  stepPreview(1)
+  assert.deepEqual(previewItems.value.map(item => item.id), [3])
+  assert.equal(previewAsset.value.id, 3)
 })
 
 test('图片和视频预览可以拖动节点，播放按钮保持独立操作', () => {

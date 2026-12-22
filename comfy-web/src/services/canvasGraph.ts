@@ -180,7 +180,7 @@ export interface CanvasActions {
   setModel: (id: string, model: string) => void
   run: (id: string) => void
   pick: (id: string) => void
-  preview: (asset: CanvasAsset) => void
+  preview: (asset: CanvasAsset, images?: CanvasAsset[]) => void
   duplicate: (id: string) => void
   remove: (id: string) => void
   optimizePrompt: (id: string, skillId: string) => Promise<boolean>

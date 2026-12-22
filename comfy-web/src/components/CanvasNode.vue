@@ -67,7 +67,9 @@ const media = computed<CanvasAsset[]>(() => Object.values(props.data.outputs).fl
 ))
 
 function previewMedia(asset = media.value.find(item => item.url)) {
-  if (asset?.url) actions.preview(asset)
+  if (!asset?.url) return
+  const images = asset.type === 'image' ? media.value.filter(item => item.type === 'image' && item.url) : undefined
+  actions.preview(asset, images)
 }
 
 function openMediaPreview(event: MouseEvent, asset: CanvasAsset) {

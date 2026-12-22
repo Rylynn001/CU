@@ -39,7 +39,9 @@ const loadError = ref('')
 const saveState = ref('')
 const assets = ref<Record<number, CanvasAsset>>({})
 const unavailableAssets = new Set<number>()
-const previewAsset = ref<CanvasAsset>()
+const previewItems = ref<CanvasAsset[]>([])
+const previewIndex = ref(0)
+const previewAsset = computed(() => previewItems.value[previewIndex.value])
 const imageModels = ref<ApiModel[]>([])
 const videoModels = ref<ApiModel[]>([])
 const chatReferences = computed(() => canvasReferences(nodes.value, assets.value))
@@ -943,6 +945,16 @@ function applyOptimizedPrompt(target: PromptOptimizationTarget, prompt: string) 
   ElMessage.success('已应用到原节点提示词')
 }
 
+function openPreview(asset: CanvasAsset, images = [asset]) {
+  previewItems.value = images
+  previewIndex.value = images.findIndex(item => item.id === asset.id)
+}
+
+function stepPreview(direction: -1 | 1) {
+  const count = previewItems.value.length
+  if (count > 1) previewIndex.value = (previewIndex.value + direction + count) % count
+}
+
 provide(canvasActionsKey, {
   openDirector: id => {
     const node = nodes.value.find(item => item.id === id && item.type === DIRECTOR_NODE)
@@ -961,7 +973,7 @@ provide(canvasActionsKey, {
   optimizePrompt,
   run: id => { void run(id) },
   pick,
-  preview: asset => { previewAsset.value = asset },
+  preview: openPreview,
   duplicate,
   remove,
 })
@@ -1110,7 +1122,12 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
     <AssetPicker v-model:visible="pickerVisible" :max-select="pickerNode ? 1 : 20" allow-video @select="applyAssets($event, pickerPosition, pickerNode)" />
     <CanvasDirector v-if="directorNode && activeId" :canvas-id="activeId" :node="directorNode" :references="chatReferences"
       @close="directorNode = undefined" @captures="importFiles" />
-    <MediaViewer :visible="!!previewAsset" :src="previewAsset?.url ?? ''" :type="previewAsset?.type" :autoplay="previewAsset?.type === 'video'" :asset-id="previewAsset?.id" @close="previewAsset = undefined" />
+    <MediaViewer
+      :visible="!!previewAsset" :src="previewAsset?.url ?? ''" :type="previewAsset?.type"
+      :autoplay="previewAsset?.type === 'video'" :asset-id="previewAsset?.id" bottom-nav
+      :show-nav="previewItems.length > 1" :index-text="previewItems.length > 1 ? `${previewIndex + 1} / ${previewItems.length}` : ''"
+      @prev="stepPreview(-1)" @next="stepPreview(1)" @close="previewItems = []"
+    />
     <AiChatPanel v-if="homeMode || ready" ref="chatPanel" v-model="chatPanelOpen" :canvas-id="homeMode ? homeCanvasId : activeId" :prepare-canvas="prepareChatCanvas" :references="homeMode ? [] : chatReferences" :boards="boards" :home-mode="homeMode" :home-loading="loadingBoards || loading || creating" :home-error="loadError" :rename-canvas="renameBoard" :delete-canvas="removeBoard" :create-canvas="createNamedBoard"
       @apply-prompt="applyOptimizedPrompt"
       @create-canvas="newBoard" @select-canvas="homeCanvasId = $event" @open-canvas="enterBoard" @canvas-changed="syncGenerationNodes" @busy-change="chatBusy = $event" />

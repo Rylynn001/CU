@@ -101,7 +101,7 @@ async def direct_execute_node(state, llm_client=None, model_name=None, on_usage=
             try:
                 response = await llm_client.chat.completions.create(
                     model=model_name or 'gpt-4o-mini', messages=messages,
-                    max_completion_tokens=1024,
+                    max_completion_tokens=8192,
                 )
                 diagnostics = _response_diagnostics(response)
                 if on_usage:

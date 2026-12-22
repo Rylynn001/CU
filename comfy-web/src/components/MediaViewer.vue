@@ -20,6 +20,7 @@ const props = defineProps<{
   autoplay?: boolean
   assetId?: number
   showNav?: boolean
+  bottomNav?: boolean
   indexText?: string
   submitter?: string | null
   approvedAt?: string | null
@@ -43,6 +44,7 @@ const fileName = computed(() => {
 })
 const hasProjectInfo = computed(() => Boolean(props.submitter || props.approvedAt))
 
+const dialogRef = ref<HTMLElement | null>(null)
 const stageRef = ref<HTMLElement | null>(null)
 const videoRef = ref<HTMLVideoElement | null>(null)
 const mediaWidth = ref(0)
@@ -76,6 +78,12 @@ watch(() => [props.visible, props.src, mediaType.value] as const, ([visible]) =>
   loadFileSize()
   if (props.autoplay && mediaType.value === 'video') void nextTick(() => videoRef.value?.play().catch(() => {}))
 }, { immediate: true })
+
+watch(() => props.visible && props.showNav && props.bottomNav, async (show) => {
+  if (!show) return
+  await nextTick()
+  dialogRef.value?.focus()
+})
 
 function resetMediaState() {
   scale.value = 1
@@ -311,7 +319,7 @@ onUnmounted(() => {
           </div>
         </Transition>
 
-        <section class="media-viewer-dialog" role="dialog" aria-modal="true" :aria-label="fileName">
+        <section ref="dialogRef" class="media-viewer-dialog" role="dialog" aria-modal="true" :aria-label="fileName" tabindex="-1">
           <div class="media-main">
             <div
               ref="stageRef"
@@ -340,7 +348,7 @@ onUnmounted(() => {
               />
 
               <button
-                v-if="showNav"
+                v-if="showNav && !bottomNav"
                 class="media-nav media-nav-prev"
                 type="button"
                 title="上一个"
@@ -350,7 +358,7 @@ onUnmounted(() => {
                 <el-icon><ArrowLeft /></el-icon>
               </button>
               <button
-                v-if="showNav"
+                v-if="showNav && !bottomNav"
                 class="media-nav media-nav-next"
                 type="button"
                 title="下一个"
@@ -359,10 +367,21 @@ onUnmounted(() => {
               >
                 <el-icon><ArrowRight /></el-icon>
               </button>
-              <span v-if="indexText" class="media-index">{{ indexText }}</span>
+              <span v-if="indexText && !bottomNav" class="media-index">{{ indexText }}</span>
             </div>
 
             <footer class="media-toolbar">
+              <div v-if="showNav && bottomNav" class="media-toolbar-nav">
+                <button class="media-tool-button" type="button" @click="emit('prev')">
+                  <el-icon><ArrowLeft /></el-icon>
+                  上一张
+                </button>
+                <span class="media-scale" aria-live="polite">{{ indexText }}</span>
+                <button class="media-tool-button" type="button" @click="emit('next')">
+                  下一张
+                  <el-icon><ArrowRight /></el-icon>
+                </button>
+              </div>
               <template v-if="mediaType === 'image'">
                 <button class="media-icon-button" type="button" title="缩小" aria-label="缩小" @click="changeScale(-0.1)">−</button>
                 <span class="media-scale">{{ Math.round(scale * 100) }}%</span>
@@ -743,6 +762,13 @@ onUnmounted(() => {
   background: rgba(var(--color-white-rgb), 0.06);
   font-size: 12px;
   white-space: nowrap;
+}
+
+.media-toolbar-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
 }
 
 .media-tool-button:disabled {
