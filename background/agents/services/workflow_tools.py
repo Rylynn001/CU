@@ -20,6 +20,7 @@ class ImageArguments(BaseModel):
     n: int = Field(ge=1, le=10)
     aspect_ratio: ImageAspectRatio
     quality: Literal["low", "medium", "high"]
+    image_size: Literal["1K", "2K", "4K", "auto"] | None = None
     regenerate: bool = False
     input_asset_ids: list[int] = Field(default_factory=list)
 
@@ -124,7 +125,7 @@ class WorkflowTools:
 
     def generation_parameters(self, media_type: str, arguments: dict, options: dict) -> tuple[dict, dict]:
         schema = ImageArguments if media_type == 'image' else VideoArguments
-        keys = ('model', 'n', 'aspect_ratio', 'quality') if media_type == 'image' else ('model', 'aspect_ratio', 'resolution', 'duration')
+        keys = ('model', 'n', 'aspect_ratio', 'quality', 'image_size') if media_type == 'image' else ('model', 'aspect_ratio', 'resolution', 'duration')
         selected_options = dict(options)
         if media_type == 'video' and 'aspect_ratio' not in selected_options and 'ratio' in selected_options:
             selected_options['aspect_ratio'] = 'auto' if selected_options['ratio'] == 'adaptive' else selected_options['ratio']
@@ -326,7 +327,10 @@ class WorkflowTools:
         missing = [key for key in required if options.get(key) is None]
         if missing:
             return None
-        return {key: options[key] for key in required}
+        selected = {key: options[key] for key in required}
+        if media_type == "image" and options.get("image_size") is not None:
+            selected["image_size"] = options["image_size"]
+        return selected
 
     def _request_generation_selection(self, media_type: str, arguments: dict) -> dict:
         input_asset_ids = arguments.get("input_asset_ids", [])

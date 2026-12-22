@@ -25,6 +25,7 @@ from agents.services.canvas_tasks import refresh_tasks, apply_tasks
 from agents.skill_agent import SkillManager
 from agents.graph.utils.usage import read_model_usage
 from agents.graph.utils.prompt_validation import validate_final_prompt
+from agents.graph.utils.tracing import model_response_trace
 
 router = APIRouter(prefix="/workflow", tags=["workflow"])
 logger = logging.getLogger(__name__)
@@ -631,7 +632,10 @@ async def _process_chat(request: ChatRequest, current_user: dict, on_progress=No
         if task.get("error"):
             raise HTTPException(status_code=502, detail=str(task["error"]))
         if task.get('plan_id'):
-            result = {'reply': '任务计划已提交，节点和连线已创建，关闭页面后后台仍会继续执行。',
+            reply = '任务计划已提交，节点和连线已创建，关闭页面后后台仍会继续执行。'
+            if pending.get('requires_depth_video'):
+                reply += ' 视频完成后，请将视频连接到画布的“深度图”组件并运行；聊天接口不会把深度转换当作视频生成。'
+            result = {'reply': reply,
                       'state': {'intent': 'generation_plan'}, 'tasks': task['tasks'], 'workflow_ready': True}
         elif task.get("task_id"):
             reply = "生成任务已提交，请查看下方进度。"
@@ -661,6 +665,11 @@ async def _process_chat(request: ChatRequest, current_user: dict, on_progress=No
     #    已提交任务的执行记录位于 workflow_executions。
     session_id = ensure_session()
     pending_generation = workflow_tools.pending_generation if isinstance(workflow_tools.pending_generation, dict) else None
+    if (pending_generation and pending_generation.get('media_type') == 'plan'
+            and any(step.get('media_type') == 'video' for step in pending_generation.get('steps', []))
+            and any(word in request.message for word in ('深度图', '深度视频', '转深度', '转换成深度'))):
+        pending_generation['requires_depth_video'] = True
+        result['reply'] += '\n\n视频生成完成后，请将视频连接到画布的“深度图”组件并运行；聊天接口不会把深度转换当作视频生成。'
     generation_draft = result.get('generation_draft')
     if generation_draft:
         generation_draft['skill_id'] = skill_id
@@ -729,6 +738,7 @@ async def _run_prompt_optimization(request, existing_state, user_content, skill_
     for attempt in range(2):
         await on_event('trace', {'type': 'model_request', 'round': attempt + 1, 'model': model_name, 'message_count': len(messages), 'tools': []})
         response = await client.chat.completions.create(model=model_name, messages=messages, response_format={'type': 'json_object'})
+        await on_event('trace', model_response_trace(response, model_name, attempt + 1))
         usage = read_model_usage(response, model_name)
         if usage:
             usage['max_tokens'] = context_window

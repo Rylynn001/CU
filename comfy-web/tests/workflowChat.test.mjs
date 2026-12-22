@@ -45,7 +45,7 @@ function panelWithStream(sendWorkflowMessageStream, overrides = {}) {
     ElMessage: { info: noop, warning: noop, error: noop },
     ...overrides,
   }, ['handleSubmit', 'stopProcessing', 'canStop', 'messages', 'currentSessionId', 'isProcessing', 'loadSessions', 'selectSession', 'sessions', 'createNewSession',
-    'openGenerationDialog', 'confirmGeneration', 'generationType', 'generationModelId', 'imageCount', 'imageAspectRatio', 'imageQuality',
+    'openGenerationDialog', 'confirmGeneration', 'generationType', 'generationModelId', 'imageCount', 'imageAspectRatio', 'imageQuality', 'imageResolution',
     'videoRatio', 'videoResolution', 'videoDuration', 'videoDurationMin', 'videoDurationMax', 'videoDurationStep', 'availableModels', 'activeTasks', 'pollTasksOnce',
     'canvasDialog', 'canvasName', 'canvasDialogError', 'confirmCanvasDialog', 'openCanvasDialog', 'selectAssets', 'selectedAssets', 'referenceItems', 'uploadAsset',
     'pendingGenerationPrompt', 'pendingPlan', 'generationDialogError', 'generationDialogOpen', 'loadSkills', 'skills', 'selectedSkillId', 'skillsError', 'skillsLoading', 'startPromptOptimization', 'optimizationTarget'])
@@ -341,6 +341,29 @@ test('图片与视频确认发送编辑后的提示词，隐藏内部映射且�
     assert.equal(sent[0].generation_options.media_type, media_type)
     assert.equal(sent[0].skill_id, undefined)
   }
+})
+
+test('GPT 图片模型默认显示并提交 image_size 分辨率', async () => {
+  const scope = effectScope()
+  try {
+    const sent = []
+    const panel = scope.run(() => panelWithStream(async request => { sent.push(request); return response }, { watch }))
+    panel.availableModels.value = [{ id: '7' }]
+    panel.openGenerationDialog({ media_type: 'image', prompt: '海报', models: [{
+      id: 5, name: 'gpt-image-2.5', parameters: { fields: [{
+        key: 'image_size', label: '分辨率', type: 'select', default: '1K', options: ['1K', '2K', '4K', 'auto'],
+      }] },
+    }] })
+    panel.generationModelId.value = 5
+    await nextTick()
+    assert.equal(panel.imageResolution.value, '1K')
+    panel.imageCount.value = 1
+    panel.imageAspectRatio.value = '1:1'
+    panel.imageQuality.value = 'high'
+    panel.imageResolution.value = '2K'
+    await panel.confirmGeneration()
+    assert.equal(sent[0].generation_options.image_size, '2K')
+  } finally { scope.stop() }
 })
 
 test('多步提示词编辑保留到两类参数确认结束，且不修改原计划对象', async () => {

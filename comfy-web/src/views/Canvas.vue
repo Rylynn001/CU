@@ -205,8 +205,18 @@ function syncModelParameters(node: CanvasNode, model?: ApiModel) {
 
 // Vue Flow 在首次测量前就会约束子节点，先用文档中的组尺寸计算边界。
 function restoreNode(node: CanvasNode) {
+  const data = node.data && typeof node.data === 'object' ? node.data : {}
   return {
     ...node, selected: false,
+    data: {
+      ...data,
+      label: typeof data.label === 'string' ? data.label : '节点',
+      prompt: typeof data.prompt === 'string' ? data.prompt : '',
+      model: typeof data.model === 'string' ? data.model : '',
+      parameters: data.parameters && typeof data.parameters === 'object' ? data.parameters : {},
+      handles: Array.isArray(data.handles) ? data.handles : [],
+      outputs: data.outputs && typeof data.outputs === 'object' ? data.outputs : {},
+    },
     extent: node.parentNode ? node.extent : undefined,
     ...(node.type === GROUP_NODE ? { connectable: true, dimensions: { width: node.width, height: node.height } } : {}),
   }
@@ -851,12 +861,13 @@ async function run(id: string) {
 function mergeGenerationNodes(incoming: CanvasNode[], incomingEdges: CanvasEdge[] = []) {
   const added: string[] = []
   const known = new Set<string>(savedSnapshot.value ? JSON.parse(savedSnapshot.value).document.nodes.map((node: CanvasNode) => node.id) : [])
-  for (const serverNode of incoming) {
+  for (const rawServerNode of incoming) {
+    const serverNode = restoreNode(rawServerNode)
     const local = nodes.value.find(node => node.id === serverNode.id)
     if (!local) {
       // 已加载后被用户删除的节点不再补回；只补入助手新建的节点。
       if (!known.has(serverNode.id)) { nodes.value.push(serverNode); added.push(serverNode.id) }
-    } else if (serverNode.data.executionId) {
+    } else if (serverNode.data?.executionId) {
       if (serverNode.data.executionId) local.data.executionId = serverNode.data.executionId
       if (serverNode.data.task) local.data.task = serverNode.data.task
       if (serverNode.data.task?.state === 'completed') local.data.outputs = serverNode.data.outputs
@@ -904,6 +915,10 @@ function keydown(event: KeyboardEvent) {
 }
 
 function beforeUnload(event: BeforeUnloadEvent) { if (dirty.value || submitting.size || uploadBusy.value || chatBusy.value) { event.preventDefault(); event.returnValue = '' } }
+function preventBrowserZoom(event: WheelEvent) {
+  if (!(event.ctrlKey || event.metaKey) || !event.cancelable) return
+  if ((event.target as Element | null)?.closest('.canvas-page')) event.preventDefault()
+}
 onBeforeRouteLeave(async () => {
   if (submitting.size || uploadBusy.value || chatBusy.value) { ElMessage.warning('当前操作完成后即可离开画布'); return false }
   try { await persist(); return true } catch (error) { ElMessage.error(message(error)); return false }
@@ -952,6 +967,7 @@ provide(canvasActionsKey, {
 })
 const unsubscribeTasks = subscribeCanvasTasks(board => { void syncGenerationNodes(board.id, board) })
 onMounted(async () => {
+  window.addEventListener('wheel', preventBrowserZoom, { capture: true, passive: false })
   window.addEventListener('keydown', keydown)
   window.addEventListener('paste', paste)
   window.addEventListener('beforeunload', beforeUnload)
@@ -965,7 +981,7 @@ onMounted(async () => {
   if (results.some(result => result.status === 'rejected')) ElMessage.warning('部分模型加载失败，请刷新页面重试')
   nodes.value.forEach(normalizeNode)
 })
-onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTasks(); setActiveCanvas(); window.removeEventListener('keydown', keydown); window.removeEventListener('paste', paste); window.removeEventListener('beforeunload', beforeUnload) })
+onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTasks(); setActiveCanvas(); window.removeEventListener('keydown', keydown); window.removeEventListener('paste', paste); window.removeEventListener('beforeunload', beforeUnload); window.removeEventListener('wheel', preventBrowserZoom, { capture: true }) })
 </script>
 
 <template>
@@ -1094,7 +1110,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
     <AssetPicker v-model:visible="pickerVisible" :max-select="pickerNode ? 1 : 20" allow-video @select="applyAssets($event, pickerPosition, pickerNode)" />
     <CanvasDirector v-if="directorNode && activeId" :canvas-id="activeId" :node="directorNode" :references="chatReferences"
       @close="directorNode = undefined" @captures="importFiles" />
-    <MediaViewer :visible="!!previewAsset" :src="previewAsset?.url ?? ''" :type="previewAsset?.type" :asset-id="previewAsset?.id" @close="previewAsset = undefined" />
+    <MediaViewer :visible="!!previewAsset" :src="previewAsset?.url ?? ''" :type="previewAsset?.type" :autoplay="previewAsset?.type === 'video'" :asset-id="previewAsset?.id" @close="previewAsset = undefined" />
     <AiChatPanel v-if="homeMode || ready" ref="chatPanel" v-model="chatPanelOpen" :canvas-id="homeMode ? homeCanvasId : activeId" :prepare-canvas="prepareChatCanvas" :references="homeMode ? [] : chatReferences" :boards="boards" :home-mode="homeMode" :home-loading="loadingBoards || loading || creating" :home-error="loadError" :rename-canvas="renameBoard" :delete-canvas="removeBoard" :create-canvas="createNamedBoard"
       @apply-prompt="applyOptimizedPrompt"
       @create-canvas="newBoard" @select-canvas="homeCanvasId = $event" @open-canvas="enterBoard" @canvas-changed="syncGenerationNodes" @busy-change="chatBusy = $event" />

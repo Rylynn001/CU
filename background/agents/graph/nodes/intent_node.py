@@ -6,11 +6,12 @@ from copy import deepcopy
 import json
 import logging
 from agents.services.generation_plan import GenerationPlan
+from agents.graph.utils.tracing import model_response_trace
 
 logger = logging.getLogger(__name__)
 
 
-async def intent_recognition_node(state: Dict[str, Any], llm_client=None, model_name=None, on_usage=None) -> Dict[str, Any]:
+async def intent_recognition_node(state: Dict[str, Any], llm_client=None, model_name=None, on_usage=None, on_event=None, model_round=None) -> Dict[str, Any]:
     """
     识别用户意图
 
@@ -40,6 +41,9 @@ async def intent_recognition_node(state: Dict[str, Any], llm_client=None, model_
         '“按刚才的描述来一张”需结合历史判断为 txt2img，并在 prompt 中还原完整描述。'
         '生成描述必须忠实于用户要求，不得编造模型、比例、数量等未确认参数。'
         '需要多次生成或中间结果作为下一步参考时，选择 generation_plan，并输出 2 到 12 个步骤。'
+        '深度图和深度视频转换由画布“深度图”组件执行，不属于图片/视频生成。'
+        '若用户同时要求生成素材和转深度视频，generation_plan 只列实际生成的图片、视频步骤，不要将深度转换伪装成 txt2video。'
+        '例如“生成一张小熊图片、让它跳舞 8 秒、再转成深度视频”应规划一张图片和一段 8 秒视频；深度转换留给画布深度图组件。'
         '每个步骤格式：{"id":"s1","label":"步骤名称","media_type":"image|video",'
         '"prompt":"独立完整的生成描述","depends_on":[],"input_asset_ids":[]}。'
         'depends_on 只能填写前面步骤的 id，表示把这些步骤的输出作为参考素材；独立步骤不应添加依赖。'
@@ -82,6 +86,8 @@ async def intent_recognition_node(state: Dict[str, Any], llm_client=None, model_
         response_format={"type": "json_object"},
         temperature=1,
     )
+    if on_event:
+        await on_event("trace", model_response_trace(response, model_name or "gpt-6.1-sol", model_round))
     if on_usage:
         await on_usage(response)
     try:

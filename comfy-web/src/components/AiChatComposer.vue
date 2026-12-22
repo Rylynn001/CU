@@ -124,7 +124,7 @@ defineExpose({ focus, setPrompt, selectedModel })
         </PromptInputSubmit>
       </PromptInputFooter>
     </PromptInput>
-    <p class="composer-hint composer-footnote">{{ previewOnly ? '当前为输入预览，内容不会发送。' : '回车发送 · 换行请按 Shift + 回车' }}</p>
+    <p v-if="previewOnly || !$slots.workspace" class="composer-hint composer-footnote">{{ previewOnly ? '当前为输入预览，内容不会发送。' : '回车发送 · 换行请按 Shift + 回车' }}</p>
   </div>
 </template>
 

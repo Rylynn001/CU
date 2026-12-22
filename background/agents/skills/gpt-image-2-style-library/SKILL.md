@@ -1,5 +1,5 @@
 ---
-name: gpt-image-2-style-library
+name: 图片提示词优化skill
 description: >
   图片提示词优化与风格模板库。依据 awesome-gpt-image-2 的模板、风格标签、场景标签和避坑规则，
   编写或改进商品图、海报、信息图、界面、摄影、插画、角色等图片提示词。仅负责提示词规划，实际出图由后端现有流程处理。

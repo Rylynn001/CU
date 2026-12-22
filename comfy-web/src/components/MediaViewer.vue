@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   ArrowLeft,
   ArrowRight,
@@ -17,6 +17,7 @@ const props = defineProps<{
   visible: boolean
   src: string
   type?: MediaType
+  autoplay?: boolean
   assetId?: number
   showNav?: boolean
   indexText?: string
@@ -73,6 +74,7 @@ watch(() => [props.visible, props.src, mediaType.value] as const, ([visible]) =>
   }
   resetMediaState()
   loadFileSize()
+  if (props.autoplay && mediaType.value === 'video') void nextTick(() => videoRef.value?.play().catch(() => {}))
 }, { immediate: true })
 
 function resetMediaState() {

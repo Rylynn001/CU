@@ -98,7 +98,10 @@ def create_conversation_workflow(
 
     async def _intent(state):
         await report_model_request(state)
-        return await intent_recognition_node(state, llm_client=llm_client, model_name=model_name, on_usage=report_model_usage)
+        return await intent_recognition_node(
+            state, llm_client=llm_client, model_name=model_name,
+            on_usage=report_model_usage, on_event=on_event, model_round=model_round,
+        )
 
     # 3. 添加普通节点
     workflow.add_node("intent", _intent)
@@ -109,7 +112,8 @@ def create_conversation_workflow(
     # 4. 添加子图节点，并包一层 state 转换（主图 state → 子图 state）
     prompt_subgraph = create_prompt_enhance_subgraph(
         llm_client=llm_client, model_name=model_name, on_usage=report_model_usage,
-        on_retry=report_model_request,
+        on_retry=report_model_request, on_event=on_event,
+        model_round=lambda: model_round,
     )
 
     async def _prompt_enhance_wrapper(state):
@@ -177,6 +181,7 @@ def create_conversation_workflow(
                         {**sub_input, 'instruction': step_skill_instruction},
                         llm_client=llm_client, model_name=model_name, on_usage=report_model_usage,
                         on_retry=lambda: report_model_request(state),
+                        on_event=on_event, model_round=model_round,
                     )
                 else:
                     sub_result = await prompt_subgraph.ainvoke(sub_input)
@@ -209,6 +214,7 @@ def create_conversation_workflow(
                 {**sub_input, 'instruction': instruction_for('video' if state.get('intent') == 'txt2video' else 'image')},
                 llm_client=llm_client, model_name=model_name, on_usage=report_model_usage,
                 on_retry=lambda: report_model_request(state),
+                on_event=on_event, model_round=model_round,
             )
         else:
             sub_result = await prompt_subgraph.ainvoke(sub_input)

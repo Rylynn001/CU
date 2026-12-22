@@ -48,6 +48,7 @@ def _response_diagnostics(response):
         'refusal': refusal[:500] if isinstance(refusal, str) else refusal,
         'tool_call_count': len(tool_calls) if isinstance(tool_calls, list) else None,
         'reasoning_content_chars': len(reasoning_content) if isinstance(reasoning_content, str) else None,
+        'reasoning_content': reasoning_content if isinstance(reasoning_content, str) else None,
         'usage': repr(getattr(response, 'usage', None)),
     }
 
@@ -88,6 +89,11 @@ async def direct_execute_node(state, llm_client=None, model_name=None, on_usage=
                 else:
                     role, content = {'human': 'user', 'ai': 'assistant', 'system': 'system'}.get(message.type, message.type), message.content
                 messages.append({'role': 'assistant' if role == 'agent' else role, 'content': content})
+            messages.insert(0, {'role': 'system', 'content': (
+                '深度图和深度视频转换由画布中的“深度图”组件处理，不是视频生成任务。'
+                '聊天接口目前不能创建或运行这个组件。用户要求深度转换时，必须说明需要在画布中连接视频到深度图组件并运行；'
+                '不得把深度转换写成视频提示词，也不得声称已经完成。'
+            )})
             started_at = time.perf_counter()
             response = None
             diagnostics = None

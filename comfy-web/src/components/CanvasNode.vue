@@ -70,6 +70,12 @@ function previewMedia(asset = media.value.find(item => item.url)) {
   if (asset?.url) actions.preview(asset)
 }
 
+function openMediaPreview(event: MouseEvent, asset: CanvasAsset) {
+  event.preventDefault()
+  event.stopPropagation()
+  previewMedia(asset)
+}
+
 function playVideoPreview(event: MouseEvent) {
   const video = (event.currentTarget as HTMLElement).querySelector('video')
   if (video) void video.play().catch(() => {})
@@ -250,15 +256,15 @@ function handleCommand(command: string) {
             {{ media.length ? '正在重新生成' : isDepth ? '正在生成深度图' : isVideo ? '正在生成视频' : '正在生成图片' }}
           </span>
         </div>
-        <div v-if="media.length" class="node-media">
+        <div v-if="media.length" class="node-media nodrag nopan">
           <template v-for="asset in media" :key="asset.id">
-            <div v-if="asset.url && asset.type === 'video'" class="node-video" @mouseenter="playVideoPreview" @mouseleave="pauseVideoPreview">
-              <video :src="asset.url" muted playsinline preload="metadata" @loadedmetadata="refreshBounds" @dblclick.stop="previewMedia(asset)" />
-              <button v-if="!busy" type="button" class="node-video-play nodrag nopan" title="播放视频" aria-label="播放视频" @pointerdown.stop @mousedown.stop @click.stop="previewMedia(asset)" @dblclick.stop>
+            <div v-if="asset.url && asset.type === 'video'" class="node-video nodrag nopan" @mouseenter="playVideoPreview" @mouseleave="pauseVideoPreview" @dblclick="openMediaPreview($event, asset)">
+              <video class="nodrag nopan" :src="asset.url" muted playsinline preload="metadata" @loadedmetadata="refreshBounds" />
+              <button v-if="!busy" type="button" class="node-video-play nodrag nopan" title="播放视频" aria-label="播放视频" @pointerdown.stop @mousedown.stop @click.stop="previewMedia(asset)">
               <Play :size="16" fill="currentColor" aria-hidden="true" />
               </button>
             </div>
-            <img v-else-if="asset.url" :src="asset.url" alt="节点图片" draggable="false" @load="refreshBounds" @dblclick.stop="previewMedia(asset)" />
+            <img v-else-if="asset.url" class="nodrag nopan" :src="asset.url" alt="节点图片" draggable="false" @load="refreshBounds" @dblclick="openMediaPreview($event, asset)" />
             <div v-else class="media-missing">资产 {{ asset.id }} 暂不可用</div>
           </template>
         </div>
@@ -357,17 +363,17 @@ function handleCommand(command: string) {
     </ElDialog>
     <section v-if="isDepth && isParameterNode" class="node-settings nodrag nopan nowheel" @keydown.stop @dblclick.stop>
       <div class="settings-grid">
-        <label>处理分辨率
-          <ElInputNumber :model-value="Number(parameterValue('process_res', DEPTH_NODE_DEFAULTS.process_res))" :min="112" :max="1008" :precision="0"
+        <label><span class="depth-slider-label"><span>处理分辨率（112–1008）</span><ElInputNumber class="depth-slider-value" :model-value="Number(parameterValue('process_res', DEPTH_NODE_DEFAULTS.process_res))" :min="112" :max="1008" :step="8" :precision="0" :controls="false" :disabled="busy" aria-label="处理分辨率数值" @update:model-value="setParameter('process_res', $event ?? undefined)" /></span>
+          <ElSlider :model-value="Number(parameterValue('process_res', DEPTH_NODE_DEFAULTS.process_res))" :min="112" :max="1008" :step="8" :show-tooltip="false"
             :disabled="busy" aria-label="处理分辨率" @update:model-value="setParameter('process_res', $event ?? undefined)" />
         </label>
         <template v-if="depthInput?.type === 'video'">
-          <label>抽帧间隔
-            <ElInputNumber :model-value="Number(parameterValue('frame_stride', DEPTH_NODE_DEFAULTS.frame_stride))" :min="1" :max="300" :precision="0"
+          <label><span class="depth-slider-label"><span>抽帧间隔（1–300）</span><ElInputNumber class="depth-slider-value" :model-value="Number(parameterValue('frame_stride', DEPTH_NODE_DEFAULTS.frame_stride))" :min="1" :max="300" :step="1" :precision="0" :controls="false" :disabled="busy" aria-label="抽帧间隔数值" @update:model-value="setParameter('frame_stride', $event ?? undefined)" /></span>
+            <ElSlider :model-value="Number(parameterValue('frame_stride', DEPTH_NODE_DEFAULTS.frame_stride))" :min="1" :max="300" :step="1" :show-tooltip="false"
               :disabled="busy" aria-label="抽帧间隔" @update:model-value="setParameter('frame_stride', $event ?? undefined)" />
           </label>
-          <label>最多处理帧数
-            <ElInputNumber :model-value="Number(parameterValue('max_frames', DEPTH_NODE_DEFAULTS.max_frames))" :min="1" :max="3000" :precision="0"
+          <label><span class="depth-slider-label"><span>最多处理帧数（1–3000）</span><ElInputNumber class="depth-slider-value" :model-value="Number(parameterValue('max_frames', DEPTH_NODE_DEFAULTS.max_frames))" :min="1" :max="3000" :step="1" :precision="0" :controls="false" :disabled="busy" aria-label="最多处理帧数" @update:model-value="setParameter('max_frames', $event ?? undefined)" /></span>
+            <ElSlider :model-value="Number(parameterValue('max_frames', DEPTH_NODE_DEFAULTS.max_frames))" :min="1" :max="3000" :step="1" :show-tooltip="false"
               :disabled="busy" aria-label="最多处理帧数" @update:model-value="setParameter('max_frames', $event ?? undefined)" />
           </label>
         </template>
@@ -543,6 +549,14 @@ function handleCommand(command: string) {
 .resize-corner:focus-visible { opacity: 1; outline: 1px solid var(--color-primary); }
 
 .node-settings { position: absolute; top: calc(100% + 12px); left: 50%; transform: translateX(-50%); width: 420px; max-width: 80vw; padding: 16px; display: grid; gap: 14px; border: 1px solid var(--color-border); border-radius: 16px; background: color-mix(in srgb, var(--color-surface-base) 94%, transparent); backdrop-filter: blur(18px); box-shadow: var(--shadow-soft); z-index: 10; }
+.node-settings :deep(.el-slider__runway), .node-settings :deep(.el-slider__bar) { height: 6px; border-radius: 3px; }
+.node-settings :deep(.el-slider__runway) { background: var(--color-border); }
+.node-settings :deep(.el-slider__bar) { background: var(--color-text-soft); }
+.node-settings :deep(.el-slider__button) { width: 14px; height: 14px; border: 2px solid var(--color-text-soft); background: var(--color-surface-base); }
+.depth-slider-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.depth-slider-label > span:first-child { min-width: 0; }
+.depth-slider-value { width: 72px; flex: 0 0 72px; }
+.depth-slider-value :deep(.el-input__wrapper) { min-height: 26px; padding: 0 7px; }
 .node-composer {
   position: absolute;
   top: calc(100% + 10px);

@@ -11,6 +11,7 @@ from langgraph.graph import StateGraph, END
 from ..states import PromptEnhanceState
 from ..utils.prompt_validation import PromptEnhancementResult
 from ...services.seedance_tool import SeedancePromptTool
+from ..utils.tracing import model_response_trace
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,7 @@ async def generate_instruction_node(state: Dict[str, Any]) -> Dict[str, Any]:
     return {"instruction": instruction}
 
 
-async def llm_enhance_node(state: Dict[str, Any], llm_client=None, model_name: Optional[str] = None, on_usage=None, on_retry=None) -> Dict[str, Any]:
+async def llm_enhance_node(state: Dict[str, Any], llm_client=None, model_name: Optional[str] = None, on_usage=None, on_retry=None, on_event=None, model_round=None) -> Dict[str, Any]:
     """
     使用 LLM 优化提示词
 
@@ -109,6 +110,8 @@ async def llm_enhance_node(state: Dict[str, Any], llm_client=None, model_name: O
                 messages=messages,
                 response_format={"type": "json_object"},
             )
+            if on_event:
+                await on_event('trace', model_response_trace(response, model_name or 'gpt-4o-mini', model_round))
             if on_usage:
                 await on_usage(response)
         except Exception:
@@ -143,7 +146,7 @@ async def llm_enhance_node(state: Dict[str, Any], llm_client=None, model_name: O
 # 子图工厂
 # ─────────────────────────────────────────────
 
-def create_prompt_enhance_subgraph(llm_client=None, model_name: Optional[str] = None, on_usage=None, on_retry=None):
+def create_prompt_enhance_subgraph(llm_client=None, model_name: Optional[str] = None, on_usage=None, on_retry=None, on_event=None, model_round=None):
     """
     创建提示词优化子图
 
@@ -160,6 +163,8 @@ def create_prompt_enhance_subgraph(llm_client=None, model_name: Optional[str] = 
         return await llm_enhance_node(
             state, llm_client=llm_client, model_name=model_name, on_usage=on_usage,
             on_retry=(lambda: on_retry(state)) if on_retry else None,
+            on_event=on_event,
+            model_round=model_round() if callable(model_round) else model_round,
         )
 
     subgraph.add_node("analyze", analyze_need_node)

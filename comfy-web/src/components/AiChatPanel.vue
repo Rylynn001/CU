@@ -94,6 +94,7 @@ const generationModelId = ref<number | null>(null)
 const imageCount = ref<number | null>(null)
 const imageAspectRatio = ref<string | null>(null)
 const imageQuality = ref<string | null>(null)
+const imageResolution = ref<string | null>(null)
 const videoRatio = ref<string | null>(null)
 const videoResolution = ref<string | null>(null)
 const videoDuration = ref<number | null>(null)
@@ -169,6 +170,10 @@ const videoResolutionOptions = computed(() => {
   const options = field?.options?.map(value => String(value)) ?? ['480p', '720p', '1080p', '4k']
   return options.map(value => ({ value, label: value.toLowerCase() === '4k' ? '4K' : value }))
 })
+const imageResolutionField = computed(() => generationModels.value
+  .find(model => model.id === generationModelId.value)
+  ?.parameters?.fields?.find(field => field.key === 'image_size'))
+const imageResolutionOptions = computed(() => imageResolutionField.value?.options?.map(value => ({ value: String(value), label: String(value) })) ?? [])
 
 function taskState(task: WorkflowTask) {
   if (task.status === 'completed') return 'output-available' as const
@@ -311,6 +316,7 @@ function resetGenerationFields(type: 'image' | 'video') {
   generationModelId.value = null
   imageCount.value = pendingPlan.value ? 1 : null
   imageAspectRatio.value = null; imageQuality.value = null
+  imageResolution.value = null
   videoRatio.value = null; videoResolution.value = null
   videoDuration.value = pendingPlan.value?.steps.find(step => step.media_type === 'video')?.duration ?? null
   generationDialogError.value = ''
@@ -354,6 +360,19 @@ watch([generationModelId, videoResolutionOptions], () => {
   }
 })
 
+watch([generationModelId, imageResolutionOptions], () => {
+  if (generationType.value !== 'image') return
+  const options = imageResolutionOptions.value
+  if (!options.length) {
+    imageResolution.value = null
+  } else if (!options.some(option => option.value === imageResolution.value)) {
+    const defaultValue = imageResolutionField.value?.default
+    imageResolution.value = options.some(option => option.value === String(defaultValue))
+      ? String(defaultValue)
+      : options[0]!.value
+  }
+})
+
 function validVideoDuration(value: number) {
   return value >= videoDurationMin.value && value <= videoDurationMax.value
     && Math.abs((value - videoDurationMin.value) / videoDurationStep.value - Math.round((value - videoDurationMin.value) / videoDurationStep.value)) < 1e-8
@@ -367,7 +386,7 @@ async function confirmGeneration() {
     return
   }
   const options = generationType.value === 'image'
-    ? { media_type: 'image' as const, model: generationModelId.value, n: imageCount.value, aspect_ratio: imageAspectRatio.value, quality: imageQuality.value }
+    ? { media_type: 'image' as const, model: generationModelId.value, n: imageCount.value, aspect_ratio: imageAspectRatio.value, quality: imageQuality.value, ...(imageResolutionOptions.value.length ? { image_size: imageResolution.value } : {}) }
     : { media_type: 'video' as const, model: generationModelId.value, aspect_ratio: videoRatio.value, resolution: videoResolution.value, duration: videoDuration.value }
   if (Object.values(options).some(v => v === null || v === undefined || v === '')) {
     generationDialogError.value = '请先选择模型，并填写全部生成参数。'
@@ -624,10 +643,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog })
     </header>
 
     <section v-if="homeMode" class="canvas-home-intro" aria-labelledby="canvas-home-title">
-      <div>
-        <h1 id="canvas-home-title">若晴画布</h1>
-        <p>描述一个镜头，或打开画布自由编排。</p>
-      </div>
+      <h1 id="canvas-home-title">若晴画布</h1>
       <CanvasFrames class="home-frames" />
     </section>
 
@@ -729,7 +745,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog })
           <Select :model-value="canvasId ? String(canvasId) : 'new'" :disabled="isProcessing || loadingSession || homeLoading" @update:model-value="emit('select-canvas', $event === 'new' ? undefined : Number($event))">
             <SelectTrigger class="workspace-select" aria-label="选择画布"><Folder :size="14" /><SelectValue placeholder="选择画布" /></SelectTrigger>
             <SelectContent class="ai-elements">
-              <SelectItem value="new">新画布 · 提交时创建</SelectItem>
+              <SelectItem value="new">新画布</SelectItem>
               <SelectItem v-for="board in boards ?? []" :key="board.id" :value="String(board.id)">{{ board.name }}</SelectItem>
             </SelectContent>
           </Select>
@@ -820,6 +836,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog })
               <template v-if="generationType === 'image'">
                 <div class="gen-field"><span>画面比例</span><SegmentedControl :model-value="imageAspectRatio || ''" :options="imageRatios" :show-ratio-shapes="true" label="图片比例" @update:model-value="imageAspectRatio = $event" /></div>
                 <div class="gen-field"><span>图片质量</span><SegmentedControl :model-value="imageQuality || ''" :options="[{value:'low',label:'低'},{value:'medium',label:'中'},{value:'high',label:'高'}]" label="图片质量" @update:model-value="imageQuality = $event" /></div>
+                <div v-if="imageResolutionOptions.length" class="gen-field"><span>分辨率</span><SegmentedControl :model-value="imageResolution || ''" :options="imageResolutionOptions" label="图片分辨率" @update:model-value="imageResolution = $event" /></div>
                 <label>{{ pendingPlan ? '每步生成张数' : '生成张数' }}<ElInputNumber v-model="imageCount" :min="1" :max="10" :disabled="!!pendingPlan" /></label>
               </template>
               <template v-else>
@@ -910,11 +927,9 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog })
 }
 .canvas-home-intro { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-bottom: 36px; }
 .canvas-home-intro h1 { font-family: 'STSong', 'Songti SC', 'SimSun', serif; font-size: clamp(36px, 5vw, 58px); font-weight: 500; line-height: 1.25; letter-spacing: .06em; }
-.canvas-home-intro p { margin-top: 16px; color: var(--color-muted); font-size: 15px; line-height: 1.7; }
 .home-frames { width: 43%; }
 @media (max-width: 640px) {
   .canvas-home-intro { flex-direction: column-reverse; text-align: center; gap: 12px; padding-bottom: 24px; }
-  .canvas-home-intro p { margin-top: 8px; font-size: 13px; }
   .home-frames { width: 64%; }
 }
 .home-mode .ai-panel-messages { display: none; }

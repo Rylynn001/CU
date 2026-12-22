@@ -15,6 +15,18 @@ const props = defineProps<{
 const expanded = ref(props.processing)
 watch(() => props.processing, value => { expanded.value = value })
 const skillEvent = computed(() => props.events?.find(event => event.type === 'skill_call'))
+const visibleSteps = computed(() => [...new Set(props.steps ?? [])])
+const modelRounds = computed(() => {
+  const rounds = new Map<number, { request?: Extract<WorkflowTrace, { type: 'model_request' }>; response?: Extract<WorkflowTrace, { type: 'model_response' }> }>()
+  for (const event of props.events ?? []) {
+    if (event.type !== 'model_request' && event.type !== 'model_response') continue
+    const round = rounds.get(event.round ?? 0) ?? {}
+    if (event.type === 'model_request') round.request = event
+    else round.response = event
+    rounds.set(event.round ?? 0, round)
+  }
+  return [...rounds].map(([round, events]) => ({ round, ...events }))
+})
 
 const toolNames: Record<string, string> = {
   discover_tools: '查找可用工具',
@@ -30,7 +42,7 @@ const entries = computed(() => {
   return events.flatMap<{ key: string; event: Exclude<WorkflowTrace, { type: 'tool_result' }>; result: Extract<WorkflowTrace, { type: 'tool_result' }> | undefined }>((event, index) => {
     if (event.type === 'tool_result') return []
     if (event.type === 'skill_call') return [{ key: `skill-${index}`, event, result: undefined }]
-    if (event.type === 'model_request' || event.type === 'model_response') return [{ key: `model-${index}`, event, result: undefined }]
+    if (event.type === 'model_request' || event.type === 'model_response') return []
     const result = events.find(candidate => candidate.type === 'tool_result'
       && candidate.round === event.round && candidate.call_id === event.call_id)
     return [{ key: `tool-${index}`, event, result: result?.type === 'tool_result' ? result : undefined }]
@@ -62,13 +74,13 @@ function toolState(entry: typeof entries.value[number]) {
       <CircleAlert v-else-if="failed" :size="15" class="trace-error" />
       <Brain v-else :size="15" />
       <span>{{ processing ? '正在思考与执行' : stopped ? '已停止' : failed ? '处理已中断' : '思考与执行过程' }}</span>
-      <span v-if="entries.length" class="trace-count">{{ entries.length }} 个步骤</span>
+      <span v-if="entries.length || visibleSteps.length" class="trace-count">{{ visibleSteps.length + entries.length }} 个步骤</span>
       <ChevronDown :size="14" class="trace-chevron" :class="{ expanded }" />
     </CollapsibleTrigger>
     <CollapsibleContent class="trace-content">
-      <div v-for="(step, index) in steps" :key="index" class="trace-step">
-        <LoaderCircle v-if="processing && index === (steps?.length ?? 0) - 1" :size="13" class="trace-spinner" />
-        <CircleAlert v-else-if="failed && index === (steps?.length ?? 0) - 1" :size="13" class="trace-error" />
+      <div v-for="(step, index) in visibleSteps" :key="step" class="trace-step">
+        <LoaderCircle v-if="processing && index === visibleSteps.length - 1" :size="13" class="trace-spinner" />
+        <CircleAlert v-else-if="failed && index === visibleSteps.length - 1" :size="13" class="trace-error" />
         <Check v-else :size="13" />
         <span>{{ step }}</span>
       </div>
@@ -76,18 +88,6 @@ function toolState(entry: typeof entries.value[number]) {
         <div v-if="entry.event.type === 'skill_call'" class="trace-step skill-step">
           <Sparkles :size="14" />
           <div><span>{{ entry.event.status === 'loaded' ? `加载技能 · ${entry.event.skill_id}` : '通用提示词优化' }}</span><small>{{ entry.event.message }}</small></div>
-        </div>
-        <div v-else-if="entry.event.type === 'model_request'" class="trace-step model-step">
-          <Brain :size="14" />
-          <div><span>模型思考 · 第 {{ entry.event.round }} 轮</span><small>{{ entry.event.model }}</small></div>
-        </div>
-        <div v-else-if="entry.event.type === 'model_response'" class="trace-step model-step">
-          <CircleAlert v-if="entry.event.status === 'empty' || entry.event.status === 'error'" :size="14" class="trace-error" />
-          <Check v-else :size="14" />
-          <div>
-            <span>{{ entry.event.status === 'received' ? '模型已返回' : entry.event.status === 'empty' ? '模型返回为空' : '模型请求失败' }}</span>
-            <small>{{ entry.event.model }} · {{ entry.event.elapsed_ms }} ms<span v-if="entry.event.finish_reason"> · 结束原因 {{ entry.event.finish_reason }}</span><span v-if="entry.event.reasoning_content_chars"> · 分析内容 {{ entry.event.reasoning_content_chars }} 字符</span></small>
-          </div>
         </div>
         <Tool v-else class="trace-tool">
           <ToolHeader type="dynamic-tool" :tool-name="entry.event.name" :title="toolNames[entry.event.name] || entry.event.name" :state="toolState(entry)" />
@@ -97,7 +97,17 @@ function toolState(entry: typeof entries.value[number]) {
           </ToolContent>
         </Tool>
       </template>
-      <p v-if="!steps?.length && !entries.length" class="trace-waiting">正在等待模型响应…</p>
+      <details v-if="modelRounds.length" class="model-rounds">
+        <summary>模型调用详情 · {{ modelRounds.length }} 轮</summary>
+        <div v-for="item in modelRounds" :key="item.round" class="model-round">
+          <strong>第 {{ item.round }} 轮 · {{ item.request?.model ?? item.response?.model }}</strong>
+          <span v-if="item.response?.status === 'error' || item.response?.status === 'empty'">{{ item.response.status === 'empty' ? '模型没有返回可见内容' : '模型调用失败' }}</span>
+          <pre v-if="item.response?.reasoning_content">{{ item.response.reasoning_content }}</pre>
+          <span v-else-if="item.response?.status === 'received'" class="model-round-muted">模型服务未提供可展示的思考内容</span>
+          <span v-else-if="!item.response" class="model-round-muted">等待模型返回</span>
+        </div>
+      </details>
+      <p v-if="!visibleSteps.length && !entries.length && !modelRounds.length" class="trace-waiting">正在准备执行…</p>
     </CollapsibleContent>
   </Collapsible>
 </template>
@@ -114,7 +124,12 @@ function toolState(entry: typeof entries.value[number]) {
 .trace-content { padding: 6px 0 2px 14px; border-left: 1px solid var(--color-border); margin-left: 7px; }
 .trace-step { display: flex; align-items: flex-start; gap: 8px; padding: 5px 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .trace-step > svg { flex-shrink: 0; margin-top: 3px; }
-.model-step small { display: block; color: var(--color-faint); font-size: 11px; }
+.model-rounds { margin: 8px 0 2px; font-size: 11px; }
+.model-rounds summary { cursor: pointer; color: var(--color-faint); }
+.model-round { display: flex; flex-direction: column; gap: 4px; padding: 8px 0 4px 8px; border-left: 1px solid var(--color-border); }
+.model-round strong { color: var(--color-muted); font-size: 11px; font-weight: 500; }
+.model-round pre { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-text); font: inherit; line-height: 1.6; }
+.model-round-muted { color: var(--color-faint); }
 .skill-step small { display: block; color: var(--color-faint); font-size: 11px; }
 .skill-summary { color: var(--color-text); }
 .trace-tool { margin: 8px 0; overflow: hidden; border-radius: 10px; background: var(--color-surface-soft); }

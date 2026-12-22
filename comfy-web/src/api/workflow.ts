@@ -21,6 +21,7 @@ export interface WorkflowMessageRequest {
     n?: number | null
     aspect_ratio?: string | null
     quality?: string | null
+    image_size?: string | null
     resolution?: string | null
     duration?: number | null
   }
@@ -65,7 +66,7 @@ export interface ContextUsage {
 export type WorkflowTrace =
   | { type: 'skill_call'; skill_id: string | null; status: 'loaded' | 'skipped'; instruction_chars: number; message: string }
   | { type: 'model_request'; round: number; model: string; message_count: number; tools: string[] }
-  | { type: 'model_response'; round?: number; model: string; status: 'received' | 'empty' | 'error'; elapsed_ms: number; choice_count: number; finish_reason?: string | null; content_type?: string; content_chars?: number | null; tool_call_count?: number | null; reasoning_content_chars?: number | null }
+  | { type: 'model_response'; round?: number; model: string; status: 'received' | 'empty' | 'error'; elapsed_ms?: number; choice_count: number; finish_reason?: string | null; content_type?: string; content_chars?: number | null; tool_call_count?: number | null; reasoning_content_chars?: number | null; reasoning_content?: string | null }
   | { type: 'tool_call'; round: number; call_id: string; name: string; input: unknown }
   | { type: 'tool_result'; round: number; call_id: string; name: string; output: Record<string, unknown> }
 
