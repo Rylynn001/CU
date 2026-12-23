@@ -95,7 +95,7 @@ watch(media, refreshBounds)
 
 const nodeArticle = ref<HTMLElement>()
 const nodeStyle = computed(() => ({
-  width: `${props.data.width ?? (isVideo.value ? 576 : 324)}px`,
+  '--node-width': `${props.data.width ?? (isVideo.value ? 576 : 324)}px`,
   height: `${props.data.height ?? 324}px`,
   '--canvas-zoom': viewport.value.zoom,
   '--inverse-zoom': 1 / viewport.value.zoom,
@@ -393,7 +393,7 @@ function handleCommand(command: string) {
 <style scoped>
 .canvas-node {
   position: relative;
-  width: 324px;
+  width: var(--node-width);
   color: var(--el-text-color-primary, var(--color-text));
   text-align: left;
 }
@@ -459,6 +459,7 @@ function handleCommand(command: string) {
 .node-menu-trigger:hover { color: var(--color-text); background: var(--color-surface-soft); }
 
 .node-card {
+  transition: transform 180ms ease-out, border-color 160ms ease;
   --el-card-border-color: #262626;
   --el-card-bg-color: transparent;
   height: 100%;
@@ -477,6 +478,18 @@ function handleCommand(command: string) {
 
 .canvas-node.selected :deep(.el-card) {
   border-color: #6a6a6e;
+}
+
+/* 仅在拖线命中可连接端口时倾斜卡片，端口和标题保持原位。 */
+.canvas-node:has(.node-handle.connecting.valid) .node-card {
+  border-color: #a6a6ac;
+}
+.canvas-node:has(.node-handle.connecting.valid) .handle-affordance { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .canvas-node:has(.node-handle.connecting.valid) .node-card {
+    transform: perspective(calc(var(--node-width) * 1.8)) rotateY(var(--connection-turn, -9deg)) scale(1.065);
+  }
+  .canvas-node:has(.vue-flow__handle-right.connecting.valid) .node-card { --connection-turn: 9deg; }
 }
 
 .node-preview { position: relative; height: 100%; }
@@ -769,5 +782,5 @@ function handleCommand(command: string) {
 :deep(.node-handle[data-connection-status="valid"]) { color: #ddd; }
 :deep(.node-handle[data-connection-status="valid"] .handle-affordance) { border-color: #66d9f1; background: #13313aaa; }
 :deep(.node-handle[data-connection-status="invalid"]) { color: var(--color-danger); cursor: not-allowed; }
-@media (prefers-reduced-motion: reduce) { :deep(.handle-affordance), .node-card::after { transition: none; } }
+@media (prefers-reduced-motion: reduce) { :deep(.handle-affordance), .node-card::after, .node-card { transition: none; } }
 </style>
