@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow, type NodeProps } from '@vue-flow/core'
-import { ArrowUp, Box, ChevronDown, CircleDashed, CircleDot, Expand, FileText, FolderOpen, Image, Video, Loader2, Play } from '@lucide/vue'
-import { ElButton, ElInput, ElSelect, ElOption, ElInputNumber, ElSwitch, ElCard, ElDropdown, ElDropdownMenu, ElDropdownItem, ElSlider, ElPopover, ElDialog } from 'element-plus'
+import { ArrowUp, Box, ChevronDown, Expand, FileText, FolderOpen, Image, SlidersHorizontal, WandSparkles, Video, Loader2, Play, Plus } from '@lucide/vue'
+import { ElButton, ElInput, ElSelect, ElOption, ElInputNumber, ElSwitch, ElCard, ElDropdown, ElDropdownMenu, ElDropdownItem, ElSlider, ElPopover, ElDialog, ElTooltip } from 'element-plus'
 import { DEPTH_NODE_DEFAULTS, DIRECTOR_NODE, GROUP_NODE, canvasActionsKey, canvasReferences, type CanvasAsset, type CanvasNodeData } from '../services/canvasGraph'
 import mediaReferenceInput from './mediaReferenceInput.vue'
 import ChatSkillPicker from './ChatSkillPicker.vue'
@@ -12,7 +12,7 @@ import { getChatSkills, type ChatSkill } from '@/api/workflow'
 
 const props = defineProps<NodeProps<CanvasNodeData>>()
 const actions = inject(canvasActionsKey)!
-const { updateNodeInternals, viewport, connectionLookup, findNode, getNodes, getEdges } = useVueFlow()
+const { updateNodeInternals, viewport, getNodes, getEdges } = useVueFlow()
 const references = computed(() => canvasReferences(getNodes.value, actions.assets.value, getEdges.value, props.id))
 
 // 只有当前节点是唯一选中的生成节点时才显示参数面板
@@ -90,24 +90,17 @@ function pauseVideoPreview(event: MouseEvent) {
   if (video.readyState > 0) video.currentTime = 0
 }
 
-function isHandleConnected(handle: CanvasNodeData['handles'][number]) {
-  return !!connectionLookup.value.get(`${props.id}-${handle.type}-${handle.id}`)?.size
-}
-function isHandleNodeActive(handle: CanvasNodeData['handles'][number]) {
-  const connections = connectionLookup.value.get(`${props.id}-${handle.type}-${handle.id}`)
-  if (!connections?.size) return false
-  if (props.selected || props.dragging) return true
-  for (const conn of connections.values()) {
-    const other = findNode(handle.type === 'source' ? conn.target : conn.source)
-    if (other?.selected || other?.dragging) return true
-  }
-  return false
-}
-
 async function refreshBounds() { await nextTick(); updateNodeInternals([props.id]) }
 watch(media, refreshBounds)
 
 const nodeArticle = ref<HTMLElement>()
+const nodeStyle = computed(() => ({
+  width: `${props.data.width ?? (isVideo.value ? 576 : 324)}px`,
+  height: `${props.data.height ?? 324}px`,
+  '--canvas-zoom': viewport.value.zoom,
+  '--inverse-zoom': 1 / viewport.value.zoom,
+}))
+const composerCollapsed = ref(false)
 let stopResize: (() => void) | undefined
 function startResize(event: PointerEvent) {
   if (event.button !== 0) return
@@ -192,10 +185,11 @@ function moveHandle(event: PointerEvent) {
   if (event.pointerType === 'touch') return
   const element = event.currentTarget as HTMLElement
   const rect = element.getBoundingClientRect()
-  if (!rect.width || !rect.height) return
-  const x = ((event.clientX - rect.left - rect.width / 2) / rect.width) * 18
-  const y = ((event.clientY - rect.top - rect.height / 2) / rect.height) * 18
-  const strength = Math.min(0.3, 6 / (Math.hypot(x, y) || 1))
+  const ball = element.firstElementChild as HTMLElement
+  const x = event.clientX - rect.left - (ball.offsetLeft + ball.offsetWidth / 2)
+  const y = event.clientY - rect.top
+  const distance = Math.hypot(x, y)
+  const strength = distance > 60 ? 0 : Math.min(.3, 6 / (distance || 1))
   element.style.setProperty('--handleX', `${x * strength}px`)
   element.style.setProperty('--handleY', `${y * strength}px`)
 }
@@ -212,27 +206,7 @@ function handleCommand(command: string) {
 </script>
 
 <template>
-  <article ref="nodeArticle" class="canvas-node" :class="{ selected, generating: busy }" :style="{ width: data.width ? `${data.width}px` : undefined, height: data.height ? `${data.height}px` : undefined }" @dblclick.stop="isDirector ? actions.openDirector(id) : previewMedia()">
-    <button
-      v-if="data.handles.some(handle => handle.type === 'target')"
-      type="button"
-      class="node-add node-add-left nodrag nopan"
-      aria-label="连接上游节点"
-      title="连接上游节点"
-      @pointerdown.stop
-      @mousedown.stop
-      @click.stop="actions.openConnectionMenu(id, 'target', { x: $event.clientX, y: $event.clientY })"
-    >+</button>
-    <button
-      v-if="data.handles.some(handle => handle.type === 'source')"
-      type="button"
-      class="node-add node-add-right nodrag nopan"
-      aria-label="连接下游节点"
-      title="连接下游节点"
-      @pointerdown.stop
-      @mousedown.stop
-      @click.stop="actions.openConnectionMenu(id, 'source', { x: $event.clientX, y: $event.clientY })"
-    >+</button>
+  <article ref="nodeArticle" class="canvas-node" :class="{ selected, generating: busy, 'text-node': isText }" :style="nodeStyle" @dblclick.stop="isDirector ? actions.openDirector(id) : previewMedia()">
     <header class="node-header">
       <component :is="isDirector ? Box : isText ? FileText : isVideo ? Video : Image" class="node-kind-icon" :size="14" aria-hidden="true" />
       <input
@@ -291,9 +265,9 @@ function handleCommand(command: string) {
           </template>
         </div>
       </div>
-      <div v-else class="node-empty">
-        <component :is="isVideo ? Video : Image" :size="24" :stroke-width="1.4" aria-hidden="true" />
-        <span>{{ generating ? (isVideo ? '输入描述生成视频' : '输入描述生成图片') : isDepth ? (depthInput?.type === 'video' ? '已选择视频' : depthInput ? '已选择图片' : '连接图片或视频') : '从素材库选择' }}</span>
+      <div v-else class="node-empty" :aria-label="isVideo ? '视频预览' : '图片预览'">
+        <component :is="isVideo ? Video : Image" :size="20" :stroke-width="1.5" aria-hidden="true" />
+        <span v-if="isDepth">{{ depthInput?.type === 'video' ? '已选择视频' : depthInput ? '已选择图片' : '连接图片或视频' }}</span>
       </div>
       <p v-if="!busy && data.task?.error" class="node-error" role="alert">{{ data.task.error }}</p>
       <p v-if="!busy && data.task?.warning" class="node-error node-warning" role="status">{{ data.task.warning }}</p>
@@ -318,25 +292,36 @@ function handleCommand(command: string) {
         :type="handle.type"
         :position="handle.type === 'target' ? Position.Left : Position.Right"
         class="node-handle"
-        :class="{
-          connected: isHandleConnected(handle),
-          'connected-node-active': isHandleNodeActive(handle),
-        }"
         role="button"
-        :title="handle.label"
+        :title="`拖动连接：${handle.label}`"
         :aria-label="handle.label"
         :style="{ top: handleTop(handle) }"
         @pointermove="moveHandle"
         @pointerleave="resetHandle"
         @pointercancel="resetHandle"
       >
-        <CircleDot class="handle-icon connected-icon" :size="18" aria-hidden="true" />
-        <CircleDashed class="handle-icon dashed-icon" :size="18" aria-hidden="true" />
+        <span class="handle-affordance"><Plus class="handle-icon" :size="12" :stroke-width="1.5" aria-hidden="true" /></span>
       </Handle>
     </template>
     <section v-if="generating && isParameterNode" class="node-composer nodrag nopan nowheel" @keydown.stop @dblclick.stop>
+      <div class="composer-options">
+        <div class="composer-skill"><span class="composer-option-icon"><WandSparkles :size="22" /></span><ChatSkillPicker v-model="selectedSkillId" :skills="skills" :loading="skillsLoading" :error="skillsError" :disabled="busy" @refresh="loadSkills" /></div>
+        <button type="button" class="composer-option" :disabled="!canOptimizePrompt" :title="selectedSkillId ? '使用所选技能优化提示词' : '请先选择提示词技能'" @click="optimizePrompt"><span class="composer-option-icon"><Image :size="22" /></span><span>优化提示词</span></button>
+        <button type="button" class="composer-option" :disabled="busy" @click="parameterPopoverOpen = !parameterPopoverOpen"><span class="composer-option-icon"><SlidersHorizontal :size="22" /></span><span><small>生成设置</small>参数 <span class="option-plus">+</span></span></button>
+        <button type="button" class="composer-collapse" :aria-expanded="!composerCollapsed" :aria-label="composerCollapsed ? '展开参数面板' : '收起参数面板'" @click="composerCollapsed = !composerCollapsed"><ChevronDown :size="15" /></button>
+      </div>
+      <div v-show="!composerCollapsed" class="composer-body">
+      <div class="composer-head">
+        <div class="composer-references">
+          <button v-for="reference in references" :key="reference.id" type="button" class="composer-reference" :disabled="busy || !reference.url" :title="`${reference.mention} · ${reference.label}`" :aria-label="`预览${reference.label} ${reference.mention}`" @pointerdown.stop @mousedown.stop @click.stop="previewMedia(reference)">
+            <span class="composer-reference-image" :style="{ backgroundImage: reference.url ? `url(${reference.url})` : undefined }" aria-hidden="true" />
+            <span>{{ reference.mention }}</span>
+          </button>
+          <button type="button" class="composer-asset-button" aria-label="添加参考素材" title="添加参考素材" :disabled="busy" @click.stop="actions.pick(id)"><Plus :size="18" /></button>
+        </div>
+      </div>
       <div class="composer-prompt">
-        <mediaReferenceInput v-model="data.prompt" :items="references" :disabled="busy" :rows="4" />
+        <mediaReferenceInput v-model="data.prompt" :items="references" :disabled="busy" :rows="3" :show-references="false" placeholder="使用 @ 快速调用参考内容，例如：@图片1 的构图、@视频1 的动作" />
         <ElTooltip content="展开编辑提示词" placement="top">
           <button type="button" class="expand-prompt" aria-label="展开编辑提示词" :disabled="busy" @pointerdown.stop @mousedown.stop @click.stop="openPromptEditor">
             <Expand :size="15" aria-hidden="true" />
@@ -359,7 +344,8 @@ function handleCommand(command: string) {
               <SegmentedControl :model-value="aspectRatio" :options="aspectRatios" :disabled="busy" :show-ratio-shapes="true" :label="isVideo ? '视频比例' : '图片比例'" @update:model-value="setParameter('aspect_ratio', $event)" />
             </div>
             <template v-for="field in parameterFields" :key="field.key">
-              <label v-if="field.type === 'select' && field.options?.length">{{ field.label }}<ElSelect :model-value="parameterValue(field.key, field.default)" :disabled="busy" @update:model-value="setParameter(field.key, $event)"><ElOption v-for="option in field.options" :key="String(option)" :label="String(option)" :value="option" /></ElSelect></label>
+              <label v-if="field.type === 'select' && field.options?.length && /resolution|size|分辨率/i.test(`${field.key} ${field.label}`)" class="parameter-choices">{{ field.label }}<SegmentedControl :model-value="String(parameterValue(field.key, field.default))" :options="field.options.map(option => ({ value: String(option), label: String(option) }))" :label="field.label" :disabled="busy" @update:model-value="setParameter(field.key, $event)" /></label>
+              <label v-else-if="field.type === 'select' && field.options?.length">{{ field.label }}<ElSelect :model-value="parameterValue(field.key, field.default)" :disabled="busy" @update:model-value="setParameter(field.key, $event)"><ElOption v-for="option in field.options" :key="String(option)" :label="String(option)" :value="option" /></ElSelect></label>
               <label v-else-if="field.type === 'slider' || field.type === 'number'" class="slider-field">
                 <span>{{ field.label }}<em class="param-val">{{ parameterValue(field.key, field.default) }}{{ field.key.includes('duration') ? 's' : '' }}</em></span>
                 <ElSlider :model-value="Number(parameterValue(field.key, field.default))" :min="field.min ?? 1" :max="field.max ?? 100" :step="field.step ?? 1" :disabled="busy" :show-tooltip="false" @update:model-value="setParameter(field.key, $event)" />
@@ -370,11 +356,10 @@ function handleCommand(command: string) {
           </div>
         </ElPopover>
         <div class="composer-spacer" />
-        <ChatSkillPicker v-model="selectedSkillId" :skills="skills" :loading="skillsLoading" :error="skillsError" :disabled="busy" @refresh="loadSkills" />
-        <ElButton class="optimize-prompt" size="small" :disabled="!canOptimizePrompt" :title="selectedSkillId ? '使用所选技能优化提示词' : '请先选择技能'" @click="optimizePrompt">优化</ElButton>
         <ElButton class="generate-button" :loading="busy" :disabled="!data.model" :aria-label="busy ? '正在生成' : isVideo ? '生成视频' : '生成图片'" @click="actions.run(id)">
           <ArrowUp v-if="!busy" :size="17" aria-hidden="true" />
         </ElButton>
+      </div>
       </div>
     </section>
     <ElDialog v-model="promptExpanded" :title="isVideo ? '编辑视频提示词' : '编辑图片提示词'" width="min(760px, 88vw)" append-to-body class="prompt-editor-dialog" @keydown.stop>
@@ -408,49 +393,30 @@ function handleCommand(command: string) {
 <style scoped>
 .canvas-node {
   position: relative;
-  width: 220px;
+  width: 324px;
   color: var(--el-text-color-primary, var(--color-text));
   text-align: left;
 }
 
 .canvas-node.selected { z-index: 2; }
 
-.node-add {
-  position: absolute;
-  top: 50%;
-  z-index: 5;
-  display: grid;
-  width: 22px;
-  height: 22px;
-  place-items: center;
-  padding: 0;
-  border: 1px solid var(--color-border-strong);
-  border-radius: 50%;
-  background: var(--color-surface-base);
-  color: var(--color-info);
-  font-size: 17px;
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-50%);
-  transition: opacity .16s ease, border-color .16s ease, background .16s ease;
-}
-.node-add-left { left: -34px; }
-.node-add-right { right: -34px; }
-.canvas-node:hover .node-add,
-.canvas-node:focus-within .node-add { opacity: 1; pointer-events: auto; }
-.node-add:hover { border-color: var(--color-info); background: color-mix(in srgb, var(--color-info) 12%, var(--color-surface-base)); }
-
 .node-header {
+  position: absolute;
+  bottom: calc(100% + 8px * var(--inverse-zoom));
+  left: 0;
+  width: calc(100% * var(--canvas-zoom));
+  height: 20px;
+  transform: scale(var(--inverse-zoom));
+  transform-origin: bottom left;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 4px 8px;
+  padding: 0;
+  color: #666;
   font-size: 14px;
   line-height: 20px;
 }
-.node-kind-icon { flex-shrink: 0; color: var(--color-muted); }
+.node-kind-icon { flex-shrink: 0; color: #666; }
 .node-name {
   flex: 1;
   min-width: 0;
@@ -493,20 +459,27 @@ function handleCommand(command: string) {
 .node-menu-trigger:hover { color: var(--color-text); background: var(--color-surface-soft); }
 
 .node-card {
-  --el-card-border-color: var(--color-border);
-  --el-card-bg-color: var(--color-surface-base);
-  min-height: 100px;
-  border-radius: 12px;
-  box-shadow: 0 8px 24px rgba(var(--color-black-rgb), .14);
+  --el-card-border-color: #262626;
+  --el-card-bg-color: transparent;
+  height: 100%;
+  border-radius: calc(5px * var(--inverse-zoom));
+  background: linear-gradient(145deg, #202020, #181818);
+  box-shadow: inset 0 0 0 1px #ffffff03;
+  overflow: hidden;
 }
+.node-card :deep(.el-card__body) { height: 100%; padding: 0 !important; }
+.node-card::after { content: ''; position: absolute; inset: calc(-4px * var(--inverse-zoom)); border: calc(1px * var(--inverse-zoom)) solid #444; border-radius: calc(8px * var(--inverse-zoom)); opacity: 0; pointer-events: none; transition: opacity 160ms ease, border-color 160ms ease; }
+.canvas-node:hover .node-card::after { opacity: .7; }
+.canvas-node.selected .node-card::after { opacity: 1; border-color: #a6a6ac; box-shadow: 0 0 0 2px #ffffff0c; }
+.canvas-node:focus-within .node-card::after { opacity: 1; }
+.text-node .node-card :deep(.el-textarea), .text-node .node-card :deep(.el-textarea__inner) { height: 100%; }
 .node-card :deep(.el-textarea__inner) { padding: 10px; line-height: 1.7; resize: none; box-shadow: none; border-radius: 10px; }
 
 .canvas-node.selected :deep(.el-card) {
-  border-color: var(--color-info);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-info) 14%, transparent);
+  border-color: #6a6a6e;
 }
 
-.node-preview { position: relative; }
+.node-preview { position: relative; height: 100%; }
 .node-preview:has(.node-loading:only-child) { min-height: 120px; }
 .node-loading {
   position: absolute;
@@ -550,10 +523,10 @@ function handleCommand(command: string) {
 .node-media img, .node-media video { animation: nodeReveal 220ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .loading-icon, .node-loading::before { animation: none; } }
 
-.node-empty { min-height: 120px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 10px; color: var(--color-muted); font-size: 13px; }
-.node-media { max-height: 360px; overflow: auto; display: grid; gap: 6px; }
-.node-media img, .node-media video { display: block; width: 100%; max-height: 300px; object-fit: contain; border-radius: 6px; }
-.node-video { position: relative; }
+.node-empty { height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 10px; color: #555; font-size: 13px; }
+.node-media { height: 100%; overflow: auto; display: grid; gap: 6px; }
+.node-media img, .node-media video { display: block; width: 100%; height: 100%; object-fit: contain; }
+.node-video { position: relative; min-height: 0; }
 .node-video-play {
   position: absolute;
   top: 50%;
@@ -574,7 +547,8 @@ function handleCommand(command: string) {
 .node-video:hover .node-video-play { opacity: 0; pointer-events: none; }
 .node-video-play:focus-visible { opacity: 1; pointer-events: auto; outline: 2px solid var(--color-white); outline-offset: 3px; }
 .media-missing { padding: 30px 10px; color: var(--color-muted); font-size: 12px; }
-.node-footer { padding-top: 6px; display: flex; justify-content: flex-end; }
+.node-footer { position: absolute; right: 8px; bottom: 8px; display: flex; justify-content: flex-end; opacity: 0; }
+.canvas-node:hover .node-footer, .canvas-node.selected .node-footer, .node-footer:focus-within { opacity: 1; }
 .node-error { color: var(--color-danger); font-size: 12px; padding: 8px; overflow-wrap: anywhere; }
 .node-warning { color: var(--color-warning); }
 
@@ -608,31 +582,61 @@ function handleCommand(command: string) {
 .depth-slider-value :deep(.el-input__wrapper) { min-height: 26px; padding: 0 7px; }
 .node-composer {
   position: absolute;
-  top: calc(100% + 10px);
+  top: calc(100% + 20px * var(--inverse-zoom));
   left: 50%;
   z-index: 10;
   box-sizing: border-box;
-  width: min(680px, 86vw);
-  max-width: min(86vw, 680px);
-  padding: 10px;
-  transform: translateX(-50%);
-  border: 1px solid var(--color-border);
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--color-surface-base) 96%, transparent);
-  box-shadow: var(--shadow-soft);
+  width: min(680px, calc(100vw - 100px));
+  padding: 8px 0 0;
+  transform: translateX(-50%) scale(var(--inverse-zoom));
+  transform-origin: top center;
+  border: 1px solid #292929;
+  border-radius: 22px;
+  background: #171717;
+  box-shadow: 0 8px 32px #0003;
 }
+.composer-options { display: flex; gap: 8px; padding: 0 8px 8px; }
+.composer-option, .composer-skill { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; height: 44px; padding: 0 10px; border: 0; border-radius: 14px; background: #212121; color: #d9d9d9; text-align: left; font-size: 12px; }
+.composer-option { cursor: pointer; }
+.composer-option:hover:not(:disabled), .composer-skill:hover { background: #292929; }
+.composer-option:disabled { color: #777; cursor: default; }
+.composer-option small { display: block; color: #898989; font-size: 10px; line-height: 12px; }
+.composer-option-icon { display: grid; flex: 0 0 25px; height: 27px; place-items: center; color: #b8c5c7; }
+.composer-skill :deep(.skill-picker) { flex: 1; max-width: 100%; }
+.composer-skill :deep(.skill-trigger) { justify-content: flex-start; max-width: 100%; padding: 0; color: #d9d9d9; font-size: 12px; }
+.composer-skill :deep(.skill-trigger > svg) { display: none; }
+.option-plus { margin-left: 3px; color: #adadad; }
+.composer-collapse { display: grid; flex: 0 0 26px; place-items: center; border: 0; border-radius: 14px; background: #222; color: #aaa; cursor: pointer; }
+.composer-collapse[aria-expanded=false] svg { transform: rotate(180deg); }
+.composer-body { padding: 16px; border-top: 1px solid #2a2a2a; border-radius: 20px; background: #202020; }
+.composer-head { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.composer-references { display: flex; gap: 8px; min-width: 0; max-width: calc(100% - 60px); overflow-x: auto; }
+.composer-reference { position: relative; flex: 0 0 64px; height: 48px; overflow: hidden; padding: 0; border: 1px solid #ffffff12; border-radius: 7px; background: #292929; cursor: pointer; }
+.composer-reference-image { display: block; width: 100%; height: 100%; background-position: center; background-size: cover; }
+.composer-reference::after { content: ''; position: absolute; inset: 20px 0 0; background: linear-gradient(transparent, #000b); }
+.composer-reference span { position: absolute; z-index: 1; bottom: 3px; left: 5px; color: white; font-size: 9px; }
+.composer-reference:disabled { opacity: .5; cursor: default; }
+.composer-asset-button { position: relative; flex: 0 0 48px; display: grid; width: 48px; height: 48px; place-items: center; border: 1px solid #ffffff05; border-radius: 9px; background: #303030; color: #bbb; cursor: pointer; }
+.composer-asset-button:hover:not(:disabled) { background: #3b3b3e; }
+.composer-asset-button:disabled { opacity: .5; cursor: default; }
+.composer-asset-count { position: absolute; top: 2px; left: 2px; display: grid; min-width: 14px; height: 14px; place-items: center; padding: 0 3px; border-radius: 8px; background: #202020; color: #ccc; font-size: 10px; }
 .composer-prompt { position: relative; }
 .composer-prompt :deep(.mention-textarea) { background: transparent; }
 .composer-prompt :deep(.el-textarea__inner) {
-  min-height: 112px !important;
-  padding: 10px 38px 8px 10px;
+  min-height: 78px !important;
+  padding: 6px 30px 8px 0;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
   resize: none;
   line-height: 1.5;
 }
+.composer-prompt :deep(.mention-highlight) { padding: 6px 30px 8px 0; }
+.composer-prompt :deep(.el-textarea__inner::placeholder) { color: #777; -webkit-text-fill-color: #777; }
 .expand-prompt {
   position: absolute;
-  top: 5px;
-  right: 5px;
+  top: -60px;
+  right: -6px;
   z-index: 2;
   display: grid;
   place-items: center;
@@ -641,8 +645,8 @@ function handleCommand(command: string) {
   padding: 0;
   border: 1px solid transparent;
   border-radius: 7px;
-  background: var(--color-surface-soft);
-  color: var(--color-muted);
+  background: transparent;
+  color: #666;
   cursor: pointer;
   transition: color 140ms ease-out, background 140ms ease-out;
 }
@@ -650,8 +654,9 @@ function handleCommand(command: string) {
 .expand-prompt:disabled { opacity: .5; cursor: not-allowed; }
 .expand-prompt:focus-visible, .parameter-summary:focus-visible { outline: 2px solid var(--color-info); outline-offset: 2px; }
 .composer-toolbar { display: flex; align-items: center; gap: 7px; padding-top: 8px; }
-.composer-model { flex: 0 1 180px; min-width: 110px; }
-.composer-toolbar :deep(.el-select__wrapper) { min-height: 34px; border-radius: 9px; box-shadow: none; background: var(--color-surface-soft); }
+.composer-model { flex: 0 1 210px; min-width: 110px; }
+.composer-toolbar :deep(.el-select__wrapper) { min-height: 30px; padding: 0 6px; border: 0 !important; border-radius: 6px !important; box-shadow: none; background: transparent !important; }
+.composer-toolbar :deep(.el-select__selected-item) { font-size: 12px; font-weight: 500; }
 .composer-spacer { flex: 1; min-width: 4px; }
 .parameter-summary {
   display: inline-flex;
@@ -659,10 +664,10 @@ function handleCommand(command: string) {
   gap: 8px;
   max-width: 230px;
   min-width: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--color-border);
-  border-radius: 9px;
-  background: var(--color-surface-soft);
+  padding: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
   color: var(--color-text);
   font: inherit;
   font-size: 12px;
@@ -684,21 +689,21 @@ function handleCommand(command: string) {
   background: var(--color-surface-base);
 }
 .parameter-popover label { display: grid; gap: 6px; min-width: 0; color: var(--color-muted); font-size: 12px; }
+.parameter-popover .parameter-choices :deep(.segmented-control) { grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); }
 .parameter-popover :deep(.el-select), .parameter-popover :deep(.el-input) { width: 100%; }
 .parameter-ratio { display: grid; gap: 6px; color: var(--color-muted); font-size: 12px; }
 .parameter-popover .slider-field > span { display: flex; align-items: center; justify-content: space-between; }
 .parameter-popover .param-val { color: var(--color-text); font-style: normal; font-variant-numeric: tabular-nums; }
 .parameter-popover .switch-field { display: flex; align-items: center; justify-content: space-between; }
-.optimize-prompt { flex: 0 0 auto; }
 .composer-toolbar .generate-button {
-  flex: 0 0 36px;
-  width: 36px;
-  height: 36px;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: var(--color-surface-soft);
-  color: var(--color-text);
+  background: #393939;
+  color: #bbb;
 }
 .composer-toolbar .generate-button:hover:not(:disabled) { background: var(--color-info); color: var(--color-bg); }
 .composer-toolbar .generate-button:active { transform: scale(.97); }
@@ -720,38 +725,49 @@ function handleCommand(command: string) {
   .composer-model { flex: 1 1 132px; }
   .composer-spacer { display: none; }
   .parameter-summary { flex: 1 1 130px; }
-  .optimize-prompt { margin-left: auto; }
+  .composer-options { gap: 5px; }
+  .composer-option, .composer-skill { gap: 5px; padding: 0 7px; }
+  .composer-option-icon { display: none; }
 }
 
+/* 连线锚点留在卡片边缘，外侧的热区覆盖提示球和中间的空隙。 */
 :deep(.node-handle) {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
+  width: 0;
+  height: 0;
+  min-width: 0;
+  min-height: 0;
   border: 0;
-  border-radius: 0;
   background: transparent;
-  color: var(--color-muted);
+  color: #8e8e8e;
+  transform: scale(var(--inverse-zoom));
 }
-:deep(.node-handle.vue-flow__handle-left) { left: -9px; }
-:deep(.node-handle.vue-flow__handle-right) { right: -9px; }
-:deep(.node-handle)::before { content: ''; position: absolute; inset: -13px; border-radius: 50%; }
-:deep(.handle-icon) {
+:deep(.node-handle.vue-flow__handle-left) { left: 0; }
+:deep(.node-handle.vue-flow__handle-right) { right: 0; }
+:deep(.node-handle)::before { content: ''; position: absolute; top: -16px; width: 38px; height: 32px; }
+:deep(.node-handle.vue-flow__handle-left)::before { right: 0; }
+:deep(.node-handle.vue-flow__handle-right)::before { left: 0; }
+:deep(.node-handle.vue-flow__handle-left .handle-affordance) { right: 12px; }
+:deep(.node-handle.vue-flow__handle-right .handle-affordance) { left: 12px; }
+:deep(.handle-affordance) {
+  position: absolute;
+  top: -10px;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border: 1px solid #7778;
+  border-radius: 50%;
+  background: #24242488;
   pointer-events: none;
   opacity: 0;
-  transform: translate(var(--handleX, 0px), var(--handleY, 0px));
-  transition: opacity .12s ease-out, transform .12s ease-out;
+  transform: translate(var(--handleX, 0px), var(--handleY, 0px)) scale(.65);
+  transition: opacity 180ms ease, transform 180ms ease;
 }
-:deep(.handle-icon.connected-icon) { display: none; }
-:deep(.node-handle.connecting .handle-icon),
-:deep(.node-handle.connected .handle-icon),
-:deep(.node-handle.connected-node-active .handle-icon) { opacity: 1; }
-:deep(.node-handle.connected .dashed-icon) { display: none; }
-:deep(.node-handle.connected .connected-icon) { display: block; }
+.canvas-node:hover :deep(.handle-affordance), .canvas-node.selected :deep(.handle-affordance), :deep(.node-handle:hover .handle-affordance), :deep(.node-handle:focus-visible .handle-affordance), :deep(.node-handle.connecting .handle-affordance), :deep(.node-handle[data-connection-status] .handle-affordance) { opacity: 1; transform: translate(var(--handleX, 0px), var(--handleY, 0px)); }
 :deep(.node-handle:hover),
 :deep(.node-handle.connecting),
-:deep(.node-handle[data-connection-status="valid"]) { color: var(--color-primary); }
+:deep(.node-handle[data-connection-status="valid"]) { color: #ddd; }
+:deep(.node-handle[data-connection-status="valid"] .handle-affordance) { border-color: #66d9f1; background: #13313aaa; }
 :deep(.node-handle[data-connection-status="invalid"]) { color: var(--color-danger); cursor: not-allowed; }
-@media (prefers-reduced-motion: reduce) { :deep(.handle-icon) { transform: none; transition: none; } }
+@media (prefers-reduced-motion: reduce) { :deep(.handle-affordance), .node-card::after { transition: none; } }
 </style>

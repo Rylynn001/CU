@@ -312,7 +312,7 @@ test('图片和视频预览可以拖动节点，播放按钮保持独立操作',
   assert.equal(targets.get('play'), true)
 })
 
-test('端口跟随光标，缩放后位移一致，限制最大偏移并在离开时复位', () => {
+test('左右端口相对提示球中心跟随光标，限制最大偏移并在离开时复位', () => {
   const props = { data: makeNode('remote-imageGenerationNode', { x: 0, y: 0 }).data }
   const { moveHandle, resetHandle } = loadSetup('../src/components/CanvasNode.vue', {
     computed, ref, defineProps: () => props, inject: () => ({}), canvasActionsKey: Symbol(),
@@ -320,10 +320,11 @@ test('端口跟随光标，缩放后位移一致，限制最大偏移并在离�
   }, ['moveHandle', 'resetHandle'])
   const values = new Map()
   const element = { style: { setProperty: (key, value) => values.set(key, value), removeProperty: key => values.delete(key) } }
-  for (const zoom of [0.5, 1, 2]) {
-    element.getBoundingClientRect = () => ({ left: 0, top: 0, width: 18 * zoom, height: 18 * zoom })
-    moveHandle({ pointerType: 'mouse', currentTarget: element, clientX: 18 * zoom, clientY: 9 * zoom })
-    assert.ok(Math.abs(Number.parseFloat(values.get('--handleX')) - 2.7) < 0.000001)
+  element.getBoundingClientRect = () => ({ left: 100, top: 80 })
+  for (const side of [-1, 1]) {
+    element.firstElementChild = { offsetLeft: side * 22 - 10, offsetWidth: 20 }
+    moveHandle({ pointerType: 'mouse', currentTarget: element, clientX: 100 + side * 31, clientY: 80 })
+    assert.ok(Math.abs(Number.parseFloat(values.get('--handleX')) - side * 2.7) < 0.000001)
     assert.equal(Number.parseFloat(values.get('--handleY')), 0)
   }
   moveHandle({ pointerType: 'mouse', currentTarget: element, clientX: 1000, clientY: 1000 })
@@ -332,4 +333,16 @@ test('端口跟随光标，缩放后位移一致，限制最大偏移并在离�
   assert.equal(values.size, 0)
   moveHandle({ pointerType: 'touch', currentTarget: element, clientX: 1000, clientY: 1000 })
   assert.equal(values.size, 0)
+})
+
+test('连接端口锚定节点边框，视觉加号在边框外，选中连线启用流光', () => {
+  const nodeSource = readFileSync(new URL('../src/components/CanvasNode.vue', import.meta.url), 'utf8')
+  const edgeSource = readFileSync(new URL('../src/components/CanvasConnection.vue', import.meta.url), 'utf8')
+  assert.match(nodeSource, /node-handle\.vue-flow__handle-left\)\s*\{\s*left:\s*0/)
+  assert.match(nodeSource, /node-handle\.vue-flow__handle-right\)\s*\{\s*right:\s*0/)
+  assert.match(nodeSource, /vue-flow__handle-left \.handle-affordance\)\s*\{\s*right: 12px/)
+  assert.match(nodeSource, /vue-flow__handle-right \.handle-affordance\)\s*\{\s*left: 12px/)
+  assert.match(edgeSource, /\.connection-light\s*\{[^}]*animation: connection-flow 2\.4s linear infinite/)
+  assert.match(edgeSource, /@keyframes connection-flow\s*\{\s*from \{ stroke-dashoffset: 40; \}\s*to \{ stroke-dashoffset: -110;/)
+  assert.match(edgeSource, /v-if="active" class="connection-light"/)
 })

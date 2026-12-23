@@ -7,7 +7,7 @@ import AiExecutionTrace from '@/components/AiExecutionTrace.vue'
 import AiBlobWarpAvatar from '@/components/AiBlobWarpAvatar.vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import { IMAGE_ASPECT_RATIOS, VIDEO_ASPECT_RATIOS } from '@/constants/aspectRatios'
-import { PanelsTopLeft, X, PlusIcon, Image, Video, LoaderCircle, CircleCheck, CircleAlert, History, Folder, MoreVertical, Pencil, Trash2, ExternalLink } from '@lucide/vue'
+import { PanelsTopLeft, X, PlusIcon, Image, Video, LoaderCircle, CircleCheck, CircleAlert, History, Folder, MoreVertical, Pencil, Trash2, ExternalLink, Search, Sparkles } from '@lucide/vue'
 import { ElMessage, ElInputNumber, ElSlider } from 'element-plus'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -48,6 +48,19 @@ const skills = ref<ChatSkill[]>([])
 const selectedSkillId = ref('')
 const skillsLoading = ref(false)
 const skillsError = ref('')
+const skillSearch = ref('')
+const starterSkills = [
+  { name: 'Goal', description: '描述你的目标' },
+  { name: '视频反解', description: '拆解参考视频的镜头与光影，生成可用于复刻的提示词' },
+  { name: '创作分镜', description: '为你生成创意转视频分镜Prompt，内置运镜词典与...' },
+  { name: '一站式营销视频创作', description: '输入商品信息或推广需求，轻松做出 UGC 带货视频...' },
+  { name: '剧情短片', description: '视频创作工作流，想法创新·剧本·素材·分镜...' },
+]
+const visibleSkills = computed(() => {
+  const query = skillSearch.value.trim().toLowerCase()
+  const source = skills.value.length ? skills.value : starterSkills
+  return source.filter(skill => !query || `${skill.name} ${skill.description}`.toLowerCase().includes(query)).slice(0, 6)
+})
 const optimizationTarget = ref<PromptOptimizationTarget>()
 
 async function loadSkills() {
@@ -622,7 +635,7 @@ watch(() => [props.canvasId, props.homeMode] as const, async ([canvasId, homeMod
 
 
 onUnmounted(() => { stopProcessing(); if (taskPoller) clearInterval(taskPoller) })
-defineExpose({ startPromptOptimization, openCreateCanvasDialog })
+defineExpose({ startPromptOptimization, openCreateCanvasDialog, setPrompt: (text: string) => composer.value?.setPrompt(text) })
 </script>
 
 <template>
@@ -630,7 +643,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog })
     <header v-if="!homeMode" class="ai-panel-header">
       <div class="ai-panel-title">
         <AiBlobWarpAvatar class="panel-avatar" />
-        <span>若晴AI</span>
+        <span>{{ messages.length ? '若晴AI' : '新会话' }}</span>
       </div>
       <div class="ai-panel-actions">
         <button class="panel-btn" title="当前画布的历史窗口" aria-label="当前画布的历史窗口" :disabled="isProcessing || loadingSession" @click="showHistory">
@@ -652,9 +665,21 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog })
 
     <div ref="messagesEl" class="ai-panel-messages">
       <div v-if="!messages.length" class="panel-welcome">
-        <AiBlobWarpAvatar class="welcome-avatar" />
-        <p>描述你想生成的图片或视频</p>
-        <p class="panel-hint">支持图片、视频生成，以及提示词优化</p>
+        <h2>探索更多专业创作模式</h2>
+        <div class="welcome-chips">
+          <button v-for="chip in ['视频反解', '剧本资产一站成片', '电影广告全能导演', '角色四视图', '微表情导演']" :key="chip" type="button" @click="composer?.setPrompt(chip)">/ {{ chip }}</button>
+        </div>
+        <div class="skill-search">
+          <Search :size="15" />
+          <input v-model="skillSearch" aria-label="搜索技能" placeholder="搜索技能" />
+        </div>
+        <div class="starter-skill-list">
+          <button v-for="skill in visibleSkills" :key="skill.name" type="button" class="starter-skill" @click="composer?.setPrompt(skill.name)">
+            <Sparkles :size="14" /><span><b>{{ skill.name }}</b><small>{{ skill.description }}</small></span>
+          </button>
+          <button type="button" class="skill-footer"><PlusIcon :size="14" />新建技能 <span>›</span></button>
+          <button type="button" class="skill-footer"><PanelsTopLeft :size="14" />管理技能</button>
+        </div>
       </div>
 
       <template v-for="item in conversationItems" :key="item.key">
@@ -898,7 +923,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog })
   width: min(400px, 100vw);
   display: flex;
   flex-direction: column;
-  background: var(--color-surface-base);
+  background: #1b1b1c;
   border: 1px solid var(--color-border);
   border-radius: 20px;
   z-index: 40;
@@ -974,7 +999,9 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog })
   flex-shrink: 0;
 }
 .ai-panel-title { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; }
-.panel-avatar { width: 24px; height: 24px; }
+.ai-panel-title::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #888; }
+.ai-panel-title span { font-size: 13px; }
+.panel-avatar { display: none; width: 24px; height: 24px; }
 .ai-panel-actions { display: flex; gap: 4px; }
 .panel-btn {
   display: grid; place-items: center;
@@ -999,13 +1026,26 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog })
 }
 
 .panel-welcome {
-  display: flex; flex-direction: column; align-items: center;
-  justify-content: center; gap: 10px; flex: 1;
-  text-align: center; padding: 40px 20px; color: var(--color-muted);
+  display: flex; flex-direction: column; align-items: stretch;
+  justify-content: center; gap: 16px; flex: 1;
+  text-align: left; padding: 40px 12px 24px; color: var(--color-muted);
 }
-.welcome-avatar { width: 36px; height: 36px; margin-bottom: 4px; }
-.panel-welcome p { font-size: 14px; }
-.panel-hint { font-size: 12px; opacity: 0.6; }
+.welcome-avatar { display: none; width: 36px; height: 36px; margin-bottom: 4px; }
+.panel-welcome h2 { margin: auto; color: var(--color-text); font-size: 23px; font-weight: 500; letter-spacing: -.03em; }
+.welcome-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; max-width: 330px; margin: 0 auto; }
+.welcome-chips button { padding: 9px 13px; border: 1px solid rgba(255,255,255,.08); border-radius: 20px; background: #272728; color: var(--color-text); font-size: 12px; cursor: pointer; }
+.welcome-chips button:hover { border-color: rgba(91,168,255,.65); background: #2d3034; }
+.skill-search { display: flex; align-items: center; gap: 8px; margin-top: 20px; padding: 11px 12px; border-bottom: 1px solid var(--color-border); color: var(--color-muted); }
+.skill-search input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--color-text); font-size: 13px; }
+.starter-skill-list { overflow: hidden; border: 1px solid var(--color-border); border-radius: 14px; background: #252526; }
+.starter-skill, .skill-footer { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 12px 14px; border: 0; border-bottom: 1px solid rgba(255,255,255,.06); background: transparent; color: var(--color-text); text-align: left; cursor: pointer; }
+.starter-skill:hover, .skill-footer:hover { background: rgba(255,255,255,.05); }
+.starter-skill span { min-width: 0; }
+.starter-skill b, .starter-skill small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.starter-skill b { margin-bottom: 5px; font-size: 12px; font-weight: 500; }
+.starter-skill small { color: var(--color-muted); font-size: 11px; }
+.skill-footer { align-items: center; padding: 11px 14px; font-size: 12px; }
+.skill-footer span { margin-left: auto; font-size: 18px; }
 
 .panel-msg { display: flex; flex-direction: column; gap: 4px; }
 .panel-msg[data-role="user"] { align-items: flex-end; }

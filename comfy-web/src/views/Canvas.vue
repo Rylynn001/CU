@@ -6,10 +6,11 @@ import { VueFlow, useVueFlow, getBezierPath, SelectionMode, type Connection, typ
 import { Background } from '@vue-flow/background'
 import { MiniMap } from '@vue-flow/minimap'
 import { ElButton, ElSelect, ElOption, ElMessage, ElDropdown, ElDropdownMenu, ElDropdownItem, ElInputNumber, ElTooltip } from 'element-plus'
-import { ArrowLeft, Box, Focus, Folders, Group, Hand, Image, Layers, Magnet, Map as MapIcon, MessageCircle, MousePointer2, Network, Plus, Redo2, Type, Undo2, Ungroup, Upload, Video, Workflow } from '@lucide/vue'
+import { Box, Clock3, Focus, Folders, Group, Hand, Image, Layers, Magnet, Map as MapIcon, MessageCircle, MousePointer2, Network, Plus, Redo2, Search, Share2, ShoppingBag, Sparkles, Type, Undo2, Ungroup, Upload, Video, Workflow } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import CanvasFrames from '../components/CanvasFrames.vue'
 import CanvasNodeComponent from '../components/CanvasNode.vue'
+import CanvasConnection from '../components/CanvasConnection.vue'
 import CanvasGroupNode from '../components/CanvasGroupNode.vue'
 import AssetPicker from '../components/AssetPicker.vue'
 import MediaViewer from '../components/MediaViewer.vue'
@@ -63,6 +64,8 @@ const showEdges = ref(true)
 const snapEnabled = ref(false)
 const showMap = ref(false)
 const handMode = ref(false)
+// 兼容旧画布粘贴流程的状态标记，画布打开后始终处于可编辑态。
+const homeMode = ref(true)
 const submitting = reactive(new Set<string>())
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let saveQueue: Promise<void> = Promise.resolve()
@@ -158,7 +161,7 @@ const defaultEdgeOptions = markRaw({
   class: (edge: GraphEdge) => {
     const { sourceNode, targetNode } = edge
     if (!sourceNode?.selected && !sourceNode?.dragging && !targetNode?.selected && !targetNode?.dragging) return ''
-    return 'edge-node-active animated'
+    return 'edge-node-active'
   },
   focusable: false,
   interactionWidth: 40,
@@ -328,6 +331,7 @@ async function openBoard(id: number, preparing = false) {
     arrangeSnapshot.value = undefined
     savedSnapshot.value = snapshot.value
     ready.value = true
+    homeMode.value = false
     setActiveCanvas(id)
     trackCanvasTasks(id, board.name, nodes.value)
     saveState.value = '已保存'
@@ -770,7 +774,7 @@ function isMediaFile(file: File | DataTransferItem) {
 }
 
 function paste(event: ClipboardEvent) {
-  if (!canEdit.value || previewAsset.value || directorNode.value || pickerVisible.value || event.defaultPrevented) return
+  if (homeMode.value || !canEdit.value || previewAsset.value || directorNode.value || pickerVisible.value || event.defaultPrevented) return
   if ((event.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable],.ai-panel,[role="dialog"]')) return
   const files = Array.from(event.clipboardData?.files ?? []).filter(isMediaFile)
   if (!files.length) return
@@ -1014,16 +1018,27 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
 <template>
   <main class="canvas-page">
     <header class="canvas-topbar">
-      <button type="button" class="canvas-exit" aria-label="返回画布列表" title="返回画布列表" @click="returnToCanvases">
-        <ArrowLeft :size="18" />
+      <button type="button" class="canvas-brand" aria-label="返回画布列表" title="返回画布列表" @click="returnToCanvases">
+        <span class="brand-swoosh" aria-hidden="true" />
       </button>
       <ElSelect :model-value="activeId" :disabled="loading || submitting.size > 0 || uploadBusy || chatBusy" placeholder="选择画布" class="board-select" @change="openBoard">
         <ElOption v-for="board in boards" :key="board.id" :value="board.id" :label="board.name" />
       </ElSelect>
+      <span class="topbar-divider" />
+      <button type="button" class="topbar-link"><ShoppingBag :size="14" />资产管理</button>
       <span class="save-state" role="status" :class="{ failed: saveState.includes('失败') }">{{ uploadBusy ? '上传中…' : saveState }}</span>
+      <div class="topbar-actions">
+        <button type="button" class="topbar-icon" aria-label="搜索" title="搜索"><Search :size="16" /></button>
+        <button type="button" class="topbar-icon" aria-label="最近记录" title="最近记录"><Clock3 :size="16" /></button>
+        <button type="button" class="topbar-action"><Share2 :size="15" />分享</button>
+        <button type="button" class="topbar-icon" aria-label="更多" title="更多">···</button>
+        <button type="button" class="topbar-icon" aria-label="积分" title="积分">✦ <b>40</b></button>
+        <span class="topbar-avatar" aria-hidden="true">R</span>
+      </div>
     </header>
     <div class="canvas-workspace" :class="{ 'hand-mode': handMode }" @contextmenu.prevent="contextMenu" @dblclick="($event.target as Element).closest('.vue-flow__pane') && contextMenu($event)" @pointerdown.capture="ignorePaneClick = false" @dragover.prevent="dragover" @drop.prevent="drop">
       <VueFlow v-model:nodes="nodes" v-model:edges="edges" id="creative-canvas" :node-types="nodeTypes" :default-edge-options="defaultEdgeOptions" :min-zoom="0.2" :max-zoom="8" :pan-on-drag="handMode ? true : [1, 2]" :selection-mode="SelectionMode.Partial" :selection-key-code="!handMode" :select-nodes-on-drag="!handMode" :snap-to-grid="snapEnabled" :snap-grid="[16, 16]" :delete-key-code="null" :zoom-on-double-click="false" :zoom-on-scroll="false" pan-on-scroll zoom-activation-key-code="Control" :nodes-draggable="canEdit" :nodes-connectable="canEdit" :connect-on-click="false" :is-valid-connection="(connection) => resolveConnections(connection).length > 0" :class="{ 'edges-hidden': !showEdges }" @connect="connect" @connect-start="connectStart" @connect-end="connectEnd" @edge-click="({ event, edge }) => showEdgeDisconnect(event, edge.id)" @move-end="({ flowTransform }) => viewport = flowTransform" @pane-click="paneClick">
+        <template #edge-simplebezier="edge"><CanvasConnection v-bind="edge" /></template>
         <template #connection-line="line">
           <path v-for="(path, index) in connectionPaths(line)" :key="index" :d="path"
             class="vue-flow__connection-path" :class="[line.connectionStatus, { 'batch-preview': line.sourceHandle?.id === 'batch' }]" />
@@ -1034,16 +1049,14 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
       <input ref="fileInput" hidden type="file" accept="image/*,video/*" multiple @change="upload" />
       <div v-if="!ready || !nodes.length" class="canvas-empty">
         <template v-if="ready">
-          <CanvasFrames class="empty-frames" />
-          <h2>从哪里开始？</h2>
-          <div class="empty-actions">
-            <Button variant="ghost" @click="addNode('remote-imageGenerationNode')"><Image />图片生成</Button>
-            <Button variant="ghost" @click="addNode('remote-videoGenerationNode')"><Video />视频生成</Button>
-            <Button variant="ghost" @click="addNode('remote-textNode')"><Type />文本</Button>
-            <Button variant="ghost" @click="addNode('remote-depthNode')"><Layers />深度图</Button>
-            <Button variant="ghost" @click="addNode(DIRECTOR_NODE)"><Box />3D 导演台</Button>
+          <div class="canvas-onboarding-mark"><span>⌁</span></div>
+          <p class="canvas-onboarding-tip"><b>双击画布</b><span>创建节点</span></p>
+          <div class="canvas-onboarding-cards">
+            <button type="button" class="onboarding-card" @click="addNode('remote-imageGenerationNode')"><span class="onboarding-icon">▣</span><strong>从素材开始</strong><small>上传本地素材，开启创作</small></button>
+            <button type="button" class="onboarding-card" @click="openCenterNodeMenu"><span class="onboarding-icon onboarding-grid">▦</span><strong>从模板开始</strong><small>挑选心仪的模板，自由编辑</small></button>
+            <button type="button" class="onboarding-card" @click="addNode('remote-imageGenerationNode')"><span class="onboarding-icon">◉</span><strong>从角色开始</strong><small>设计角色形象，展开创作</small></button>
+            <button type="button" class="onboarding-card" @click="chatPanelOpen = true"><span class="onboarding-icon onboarding-blue">〰</span><strong>从灵感开始</strong><small>和 AI 聊聊，挖点创作灵感</small></button>
           </div>
-          <p>拖入图片或视频，或按 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴</p>
         </template>
         <template v-else>
           <span class="empty-symbol">✦</span><h2>你的创作工作台</h2>
@@ -1053,9 +1066,16 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
         <ElButton v-if="!ready" type="primary" :disabled="loading" @click="newBoard">新建画布</ElButton>
       </div>
       <button type="button" class="chat-toggle" :aria-expanded="chatPanelOpen" @click="chatPanelOpen = !chatPanelOpen">
-        <MessageCircle :size="17" />若晴助手
+        <Sparkles :size="17" />与 AI 对话
       </button>
       <div class="canvas-controls creation-tools" role="toolbar" aria-label="创作工具">
+        <ElTooltip content="文本节点" placement="right"><Button variant="ghost" size="icon" aria-label="文本节点" @click="addNode('remote-textNode')"><Type /></Button></ElTooltip>
+        <ElTooltip content="图片节点" placement="right"><Button variant="ghost" size="icon" aria-label="图片节点" @click="addNode('remote-imageGenerationNode')"><Image /></Button></ElTooltip>
+        <ElTooltip content="视频节点" placement="right"><Button variant="ghost" size="icon" aria-label="视频节点" @click="addNode('remote-videoGenerationNode')"><Video /></Button></ElTooltip>
+        <ElTooltip content="音频节点" placement="right"><Button variant="ghost" size="icon" aria-label="音频节点"><MessageCircle /></Button></ElTooltip>
+        <ElTooltip content="素材库" placement="right"><Button variant="ghost" size="icon" aria-label="素材库" @click="pick()"><Folders /></Button></ElTooltip>
+        <ElTooltip content="相机素材" placement="right"><Button variant="ghost" size="icon" aria-label="相机素材" @click="openUpload()"><ShoppingBag /></Button></ElTooltip>
+        <ElTooltip content="模型节点" placement="right"><Button variant="ghost" size="icon" aria-label="模型节点" @click="openCenterNodeMenu"><Sparkles /></Button></ElTooltip>
         <ElTooltip content="添加节点" placement="right">
           <Button class="add-tool" size="icon" aria-label="添加节点" @click="openCenterNodeMenu"><Plus /></Button>
         </ElTooltip>
@@ -1185,7 +1205,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
 .board-select :deep(.el-select__selected-item) { color: var(--color-text); font-size: 14px; font-weight: 600; }
 .save-state { margin: 0 10px; font-size: 12px; color: var(--color-muted); }
 .save-state.failed { color: var(--color-danger); }
-.chat-toggle { top: 22px; right: 24px; height: 48px; gap: 9px; padding: 0 18px; font-size: 13px; }
+.chat-toggle { position: fixed; z-index: 80; bottom: 16px; right: 16px; height: 42px; gap: 9px; padding: 0 18px; font-size: 13px; }
 .chat-toggle:hover, .chat-toggle[aria-expanded=true] { border-color: var(--color-border-strong); }
 .canvas-workspace { position: relative; width: 100%; height: 100%; min-height: 0; container-type: inline-size; }
 .canvas-workspace:not(.hand-mode) :deep(.vue-flow__pane:not(.dragging)),
@@ -1218,7 +1238,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
 .creation-tools :deep(.add-tool:hover) { background: var(--color-info); color: var(--color-bg); }
 .canvas-page :deep(button:focus-visible) { outline: 2px solid var(--color-info); outline-offset: 3px; }
 .creation-tools { left: 24px; top: 50%; transform: translateY(-50%); flex-direction: column; }
-.view-tools { bottom: 24px; right: 24px; }
+.view-tools { bottom: 16px; left: 12px; right: auto; }
 .selection-tools { bottom: 24px; left: 50%; transform: translateX(-50%); }
 .selection-tools :deep(button) { width: auto; padding: 0 14px; }
 .selection-tools span { padding-left: 12px; color: var(--color-muted); font-size: 12px; }
@@ -1232,6 +1252,16 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
 .canvas-empty kbd { border: 1px solid var(--color-border); padding: 1px 5px; border-radius: 5px; font: 12px 'Space Grotesk', sans-serif; }
 .empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .canvas-empty :deep(button) { pointer-events: auto; }
+.canvas-onboarding-mark { width: 130px; height: 90px; display: grid; place-items: center; color: #4aa9ff; background: radial-gradient(ellipse at center, rgba(43,155,255,.32), transparent 68%); }
+.canvas-onboarding-mark span { font-size: 54px; line-height: 1; transform: rotate(-25deg); }
+.canvas-onboarding-tip { display: flex; gap: 54px; align-items: center; margin: -22px 0 26px; font-size: 14px; color: var(--color-muted); }
+.canvas-onboarding-tip b { font-weight: 500; color: #bdbdbf; }
+.canvas-onboarding-cards { display: grid; grid-template-columns: repeat(4, minmax(150px, 1fr)); gap: 24px; width: min(950px, calc(100vw - 130px)); }
+.onboarding-card { min-height: 128px; padding: 20px 22px; border: 1px solid rgba(255,255,255,.09); border-radius: 17px; background: #1c1c1d; color: var(--color-text); text-align: left; cursor: pointer; transition: background .16s, border-color .16s, transform .16s; }
+.onboarding-card:hover { border-color: rgba(91,168,255,.58); background: #222528; transform: translateY(-2px); }
+.onboarding-icon { display: block; margin-bottom: 14px; color: #d3e6fb; font-size: 26px; }
+.onboarding-grid { color: #8ed0ff; }.onboarding-blue { color: #4ba8ff; font-size: 32px; }
+.onboarding-card strong, .onboarding-card small { display: block; }.onboarding-card strong { margin-bottom: 6px; font-size: 14px; }.onboarding-card small { color: var(--color-muted); font-size: 11px; }
 .empty-actions :deep(button) { padding: 0 18px; height: 46px; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 14px; }
 .empty-actions :deep(svg) { width: 17px; height: 17px; }
 .canvas-menu { position: fixed; z-index: 200; width: 200px; max-height: calc(100dvh - 16px); overflow: auto; padding: 6px; border: 1px solid var(--color-border); border-radius: 16px; background: var(--color-surface-base); box-shadow: var(--shadow-soft); }
@@ -1239,8 +1269,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
 .canvas-menu button:hover { background: var(--color-surface-soft); }
 .canvas-menu-divider { display: block; height: 1px; margin: 4px 6px; background: var(--color-border); }
 .connection-menu-title { margin: 4px 8px 6px; color: var(--color-muted); font-size: 11px; }
-:deep(.vue-flow__node) { background: transparent; border: 0; padding: 0; }:deep(.vue-flow__node:hover .handle-icon) { opacity: 1; }:deep(.vue-flow__edge-path) { stroke: var(--color-info); stroke-width: 1.5; stroke-dasharray: 6 8; animation: canvasEdgeFlow 2.8s linear infinite; }:deep(.vue-flow__edge.selected .vue-flow__edge-path) { stroke: var(--color-info); stroke-width: 2; }:deep(.vue-flow__edge.edge-node-active .vue-flow__edge-path) { stroke: var(--color-info); }:deep(.vue-flow.edges-hidden .vue-flow__edge) { opacity: 0; pointer-events: none; }:deep(.vue-flow__minimap) { border: 1px solid var(--color-border); border-radius: 10px; background: color-mix(in srgb, var(--color-surface-base) 90%, transparent); margin: 0 24px 90px; overflow: hidden; }:deep(.vue-flow__minimap-mask) { fill: var(--color-surface); }:deep(.vue-flow__minimap-node) { fill: var(--color-muted); }
-@keyframes canvasEdgeFlow { to { stroke-dashoffset: -28; } }
+:deep(.vue-flow__node) { background: transparent; border: 0; padding: 0; }:deep(.vue-flow__node:hover .handle-icon) { opacity: 1; }:deep(.vue-flow__edge-path) { stroke-linecap: round; fill: none; }:deep(.vue-flow.edges-hidden .vue-flow__edge) { opacity: 0; pointer-events: none; }:deep(.vue-flow__minimap) { border: 1px solid var(--color-border); border-radius: 10px; background: color-mix(in srgb, var(--color-surface-base) 90%, transparent); margin: 0 24px 90px; overflow: hidden; }:deep(.vue-flow__minimap-mask) { fill: var(--color-surface); }:deep(.vue-flow__minimap-node) { fill: var(--color-muted); }
 .canvas-page { --el-bg-color: var(--color-surface-base); --el-bg-color-overlay: var(--color-surface-base); --el-fill-color-blank: var(--color-surface-base); --el-text-color-regular: var(--color-text); --el-text-color-primary: var(--color-text); --el-text-color-placeholder: var(--color-muted); --el-border-color: var(--color-border); --el-border-color-light: var(--color-border); --el-fill-color-light: var(--color-surface-soft); }
 :deep(.el-textarea__inner) { background: var(--color-surface-soft); color: var(--color-text); }:deep(.el-button) { background: var(--color-surface-soft); color: var(--color-text); border-color: var(--color-border); }:deep(.el-button:hover) { border-color: var(--color-border-strong); background: var(--color-surface-soft); }:deep(.el-button.is-disabled) { color: var(--color-faint); }
 .zoom-menu { display: flex; align-items: center; gap: 4px; padding: 8px 12px 4px; }
@@ -1254,7 +1283,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
 }
 @media (max-width: 640px), (max-height: 540px) {
   .canvas-topbar { top: 12px; left: 12px; }
-  .chat-toggle { top: 12px; right: 12px; padding: 0 12px; }
+  .chat-toggle { bottom: 12px; right: 12px; padding: 0 12px; }
   .save-state { position: absolute; top: 52px; left: 2px; }
   .creation-tools, .view-tools { left: 50%; right: auto; transform: translateX(-50%); flex-direction: row; max-width: calc(100% - 24px); overflow-x: auto; gap: 2px; }
   .view-tools { bottom: 12px; }
@@ -1262,9 +1291,52 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
   .creation-tools .divider { width: 1px; height: 18px; flex-shrink: 0; margin: 0 2px; }
   .selection-tools { bottom: 126px; white-space: nowrap; }
   .canvas-empty { padding: 80px 18px 126px; gap: 16px; }
+  .canvas-onboarding-cards { grid-template-columns: repeat(2, minmax(130px, 1fr)); gap: 10px; width: calc(100vw - 78px); }
   .empty-actions :deep(button) { padding: 0 12px; height: 40px; }
   :deep(.vue-flow__minimap) { margin: 0 12px 180px; }
 }
 @media (max-height: 580px) { .empty-frames { display: none; } }
 @media (prefers-reduced-motion: reduce) { .canvas-controls :deep(button), .empty-actions :deep(button) { transition: none; } :deep(.vue-flow__edge-path) { animation: none; } }
+
+/* 参考图中的沉浸式工作台布局 */
+.canvas-page { background: #090909; }
+.canvas-workspace { background-color: #090909; background-image: radial-gradient(circle, rgba(255,255,255,.115) .65px, transparent .85px); background-size: 8px 8px; }
+:deep(.vue-flow__background) { opacity: .8; }
+.canvas-topbar { top: 10px; left: 16px; right: 16px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; backdrop-filter: none; gap: 10px; }
+.canvas-brand { width: 28px; height: 28px; border: 0; background: transparent; cursor: pointer; position: relative; }
+.brand-swoosh { position: absolute; inset: 4px 3px 3px 4px; clip-path: polygon(0 0, 100% 32%, 42% 100%, 46% 54%); background: linear-gradient(155deg, #5de1ff 0 35%, #2076ff 38% 72%, #18335f 74%); }
+.board-select { width: 112px; }
+.board-select :deep(.el-select__wrapper) { padding: 0; min-height: 28px; }
+.board-select :deep(.el-select__selected-item) { font-size: 13px; }
+.topbar-divider { width: 1px; height: 16px; background: var(--color-border); }
+.topbar-link, .topbar-icon, .topbar-action { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 9px; background: transparent; color: var(--color-text); cursor: pointer; font-size: 12px; }
+.topbar-link { padding: 6px 8px; }
+.topbar-link:hover, .topbar-icon:hover, .topbar-action:hover { background: var(--color-selected); }
+.topbar-actions { display: flex; align-items: center; gap: 7px; margin-left: auto; }
+.topbar-icon, .topbar-action { height: 36px; padding: 0 10px; background: rgba(30,31,33,.92); border: 1px solid rgba(255,255,255,.08); }
+.topbar-action { padding: 0 13px; }
+.topbar-icon b { font-size: 11px; font-weight: 500; }
+.topbar-avatar { display: grid; width: 25px; height: 25px; place-items: center; border-radius: 50%; background: linear-gradient(145deg, #f4a04d, #c7352e); color: #fff; font-size: 11px; font-weight: 700; }
+.save-state { margin: 0; font-size: 11px; }
+.save-state::before { content: '·'; margin-right: 6px; color: #6fdae7; }
+.creation-tools { top: 50%; left: 12px; gap: 2px; padding: 8px 5px; border-radius: 13px; background: rgba(33,34,36,.92); }
+.creation-tools .divider { margin: 4px 0; }
+.creation-tools :deep(button) { width: 34px; height: 34px; color: #ddd; }
+.creation-tools :deep(.add-tool) { margin-top: 3px; background: transparent; color: #ddd; }
+.creation-tools :deep(.add-tool:hover) { background: var(--color-border); }
+.view-tools { left: 12px; bottom: 12px; right: auto; gap: 2px; padding: 3px; border-radius: 11px; background: rgba(25,25,26,.94); }
+.view-tools :deep(button) { width: 30px; height: 30px; }
+.view-tools :deep(.zoom-pct-btn) { width: 48px; font-size: 11px; color: #8deaff; }
+.canvas-status { display: none; }
+:deep(.vue-flow__edge.selected .vue-flow__edge-path) { stroke: #45caff; }
+:deep(.vue-flow__connection-path) { stroke: #36c8f1; stroke-width: 1.5; fill: none; }
+.chat-toggle { bottom: 12px; right: 16px; height: 38px; border: 0; border-radius: 22px; background: rgba(31,32,34,.96); box-shadow: none; }
+@media (max-width: 640px) {
+  .view-tools { left: 50%; bottom: 12px; transform: translateX(-50%); }
+  .chat-toggle { bottom: 58px; right: 12px; }
+}
+@media (max-width: 800px) {
+  .topbar-link, .topbar-divider, .save-state { display: none; }
+  .topbar-actions .topbar-action { display: none; }
+}
 </style>

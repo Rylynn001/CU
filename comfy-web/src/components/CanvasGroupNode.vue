@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import { Handle, Position, useVueFlow, type NodeProps } from '@vue-flow/core'
-import { Group, ListEnd } from '@lucide/vue'
+import { Group, Plus } from '@lucide/vue'
 
 const props = defineProps<NodeProps<{ label: string }>>()
 const { getNodes, updateNode } = useVueFlow()
@@ -59,7 +59,7 @@ function cancelEdit() {
     </div>
     <Handle id="batch" type="source" :position="Position.Right" class="group-output"
       title="拖动以连接组内图片和视频" aria-label="批量连接组内资产">
-      <ListEnd :size="16" aria-hidden="true" />
+      <Plus :size="13" :stroke-width="2.4" aria-hidden="true" />
     </Handle>
   </div>
 </template>
@@ -83,16 +83,17 @@ function cancelEdit() {
 .group-output {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 22px;
+  height: 22px;
   right: -6px;
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid rgba(184, 192, 198, .5);
   border-radius: 50%;
-  background: var(--color-surface-base);
-  color: var(--color-text);
+  background: rgba(24, 27, 30, .88);
+  color: #aeb8c0;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, .38);
 }
 .group-output svg { pointer-events: none; }
-.group-output:hover, .group-output.connecting { color: var(--color-info); border-color: currentColor; }
+.group-output:hover, .group-output.connecting { color: #8bcaff; border-color: #48aaff; background: #1d2b36; }
 .group-count { color: var(--color-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
 .canvas-group-title-input { min-width: 0; padding: 2px 6px; border: 1px solid var(--color-info); border-radius: 5px; font: inherit; color: var(--color-text); background: var(--color-surface-base); }
 </style>
