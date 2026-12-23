@@ -1588,7 +1588,7 @@ onUnmounted(() => {
   height: 100%;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  background: linear-gradient(180deg, rgba(var(--color-surface-rgb), 0.5), rgba(var(--color-surface-rgb), 0.34));
+  background: var(--color-surface-base);
   backdrop-filter: var(--glass-blur);
   box-shadow: var(--shadow-soft);
   overflow: hidden;

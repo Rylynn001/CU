@@ -589,6 +589,9 @@ watch(() => props.modelValue, (open) => {
 })
 
 onMounted(async () => {
+  if (props.homeMode && window.history.state?.studioPrompt) {
+    composer.value?.setPrompt(window.history.state.studioPrompt)
+  }
   void loadLanguageModels()
   void loadSkills()
   loadingSession.value = true
@@ -888,18 +891,16 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog })
 .history-time, .history-empty { font-size: 12px; color: var(--color-muted); }
 .ai-panel {
   position: fixed;
-  right: 0;
-  bottom: 0;
-  height: min(720px, calc(100dvh - 72px));
+  top: 16px;
+  right: 16px;
+  bottom: 16px;
+  height: auto;
   width: min(400px, 100vw);
   display: flex;
   flex-direction: column;
-  background: rgba(var(--color-surface-rgb), 0.92);
-  backdrop-filter: blur(20px) saturate(130%);
+  background: var(--color-surface-base);
   border: 1px solid var(--color-border);
-  border-radius: 20px 0 0 0;
-  border-right: 0;
-  border-bottom: 0;
+  border-radius: 20px;
   z-index: 40;
   opacity: 0;
   visibility: hidden;
@@ -926,7 +927,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog })
   transform: none;
 }
 .canvas-home-intro { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-bottom: 36px; }
-.canvas-home-intro h1 { font-family: 'STSong', 'Songti SC', 'SimSun', serif; font-size: clamp(36px, 5vw, 58px); font-weight: 500; line-height: 1.25; letter-spacing: .06em; }
+.canvas-home-intro h1 { font-size: clamp(24px, 4vw, 32px); font-weight: 700; line-height: 1.4; }
 .home-frames { width: 43%; }
 @media (max-width: 640px) {
   .canvas-home-intro { flex-direction: column-reverse; text-align: center; gap: 12px; padding-bottom: 24px; }
@@ -946,7 +947,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog })
 .canvas-library { margin-top: clamp(36px, 6vh, 68px); }
 .canvas-library-head { display: flex; align-items: center; gap: 8px; margin: 10px 0 20px; color: var(--color-text); font-size: 16px; font-weight: 600; }
 .canvas-library-count { color: var(--color-muted); font-size: 11px; font-weight: 400; }
-.canvas-library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(158px, 100%), 1fr)); gap: 14px; }
+.canvas-library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 8px; }
 .canvas-library-card { position: relative; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 7px; padding: 18px; border: 1px solid var(--color-border); border-radius: 16px; background: var(--color-surface); color: var(--color-text); text-align: left; transition: border-color .2s, background .2s, transform .2s; }
 .canvas-library-card:hover, .canvas-library-card:focus-visible { border-color: var(--color-border-strong); background: var(--color-surface-soft); transform: translateY(-2px); }
 .canvas-library-create { font: inherit; cursor: pointer; border-style: dashed; border-color: var(--color-border-strong); background: transparent; }
@@ -1096,7 +1097,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog })
 .duration-value { float: right; color: var(--color-text); font-variant-numeric: tabular-nums; }
 
 @media (max-width: 600px) {
-  .ai-panel { width: 100vw; height: min(660px, calc(100dvh - 56px)); border-radius: 18px 0 0 0; }
+  .ai-panel { top: 8px; right: 8px; bottom: 8px; width: calc(100vw - 16px); height: auto; border-radius: 18px; }
   .ai-panel.home-mode { width: 100%; height: auto; border-radius: 0; }
   .ai-panel-input { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 }

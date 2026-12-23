@@ -30,7 +30,6 @@ const nodes = ref<CanvasNode[]>([])
 const edges = ref<CanvasEdge[]>([])
 const viewport = ref<ViewportTransform>({ x: 0, y: 0, zoom: 1 })
 const boards = ref<CanvasSummary[]>([])
-const loadingBoards = ref(true)
 const activeId = ref<number>()
 const name = ref('新画布')
 const loading = ref(false)
@@ -55,8 +54,6 @@ const creating = ref(false)
 const chatPanelOpen = ref(false)
 const chatPanel = ref<InstanceType<typeof AiChatPanel>>()
 const chatBusy = ref(false)
-const homeMode = ref(true)
-const homeCanvasId = ref<number>()
 let syncingGenerations = false
 const menu = ref<{ x: number; y: number; position: { x: number; y: number } }>()
 const connectionMenu = ref<{ x: number; y: number; position: { x: number; y: number }; nodeId: string; handleId: string; handleType: 'source' | 'target' }>()
@@ -351,22 +348,16 @@ async function openBoard(id: number, preparing = false) {
 }
 
 async function enterBoard(id: number) {
-  if (await openBoard(id)) homeMode.value = false
+  await openBoard(id)
 }
 
 async function prepareChatCanvas(requestedName?: string): Promise<number> {
-  if (homeMode.value) {
-    let id = homeCanvasId.value
-    if (!id) {
-      const board = await createCanvas(requestedName?.trim() || '新画布')
-      boards.value.unshift(board)
-      homeCanvasId.value = board.id
-      id = board.id
-    }
-    if (!await openBoard(id, true)) throw new Error('画布加载失败，请重试')
+  if (!activeId.value) {
+    const board = await createCanvas(requestedName?.trim() || '新画布')
+    boards.value.unshift(board)
+    if (!await openBoard(board.id, true)) throw new Error('画布加载失败，请重试')
   }
   await persist()
-  homeMode.value = false
   chatPanelOpen.value = true
   return activeId.value!
 }
@@ -389,14 +380,15 @@ async function removeBoard(id: number) {
   await deleteCanvas(id)
   forgetCanvasTasks(id)
   boards.value = boards.value.filter(item => item.id !== id)
-  if (homeCanvasId.value === id) homeCanvasId.value = undefined
   if (activeId.value === id) {
     activeId.value = undefined
-    ready.value = false
-    nodes.value = []
-    edges.value = []
-    homeMode.value = true
-    chatPanelOpen.value = false
+    const next = boards.value[0]
+    if (next) await enterBoard(next.id)
+    else {
+      const board = await createCanvas('新画布')
+      boards.value.unshift(board)
+      await enterBoard(board.id)
+    }
   }
 }
 
@@ -404,10 +396,7 @@ async function returnToCanvases() {
   if (loading.value || submitting.size || uploadBusy.value || chatBusy.value) return
   try {
     await persist()
-    boards.value = await listCanvases()
-    homeCanvasId.value = undefined
-    homeMode.value = true
-    chatPanelOpen.value = false
+    await router.push('/')
   } catch (error) { ElMessage.error(message(error)) }
 }
 
@@ -781,7 +770,7 @@ function isMediaFile(file: File | DataTransferItem) {
 }
 
 function paste(event: ClipboardEvent) {
-  if (!canEdit.value || homeMode.value || previewAsset.value || directorNode.value || pickerVisible.value || event.defaultPrevented) return
+  if (!canEdit.value || previewAsset.value || directorNode.value || pickerVisible.value || event.defaultPrevented) return
   if ((event.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable],.ai-panel,[role="dialog"]')) return
   const files = Array.from(event.clipboardData?.files ?? []).filter(isMediaFile)
   if (!files.length) return
@@ -907,7 +896,7 @@ function contextMenu(event: MouseEvent) {
 }
 
 function keydown(event: KeyboardEvent) {
-  if (homeMode.value || !canEdit.value || previewAsset.value || directorNode.value || pickerVisible.value) return
+  if (!canEdit.value || previewAsset.value || directorNode.value || pickerVisible.value) return
   if (event.key === 'Escape') { menu.value = undefined; connectionMenu.value = undefined }
   if ((event.target as HTMLElement).closest('input,textarea,select,[contenteditable="true"],.el-dialog')) return
   if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); deleteSelection() }
@@ -976,6 +965,14 @@ provide(canvasActionsKey, {
   preview: openPreview,
   duplicate,
   remove,
+  openConnectionMenu: (id, handleType, point) => {
+    if (!canEdit.value) return
+    const node = nodes.value.find(item => item.id === id)
+    const handle = node?.data.handles.find(item => item.type === handleType)
+    if (!node || !handle) return
+    connectionMenu.value = { x: point.x, y: point.y, position: flow.screenToFlowCoordinate(point), nodeId: id, handleId: handle.id, handleType }
+    ignorePaneClick = true
+  },
 })
 const unsubscribeTasks = subscribeCanvasTasks(board => { void syncGenerationNodes(board.id, board) })
 onMounted(async () => {
@@ -983,10 +980,28 @@ onMounted(async () => {
   window.addEventListener('keydown', keydown)
   window.addEventListener('paste', paste)
   window.addEventListener('beforeunload', beforeUnload)
+  let boardsLoaded = true
   try {
     boards.value = await listCanvases()
-  } catch (error) { loadError.value = `${message(error)}。请确认已执行画布建表 SQL 并更新后端。` }
-  finally { loadingBoards.value = false }
+  } catch (error) {
+    boardsLoaded = false
+    loadError.value = `${message(error)}。请确认已执行画布建表 SQL 并更新后端。`
+  }
+  if (boardsLoaded) {
+    const { id, create } = router.currentRoute.value.query
+    if (create === '1') {
+      const board = await createCanvas('新画布')
+      boards.value.unshift(board)
+      await enterBoard(board.id)
+    }
+    else if (boards.value.some(board => board.id === Number(id))) await enterBoard(Number(id))
+    else if (boards.value[0]) await enterBoard(boards.value[0].id)
+    else {
+      const board = await createCanvas('新画布')
+      boards.value.unshift(board)
+      await enterBoard(board.id)
+    }
+  }
   const results = await Promise.allSettled([getApiModels('image'), getApiModels('video')])
   if (results[0].status === 'fulfilled') imageModels.value = results[0].value
   if (results[1].status === 'fulfilled') videoModels.value = results[1].value
@@ -997,9 +1012,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
 </script>
 
 <template>
-  <main class="canvas-page" :class="{ 'canvas-home': homeMode }">
-    <button v-if="homeMode" type="button" class="canvas-home-back" @click="router.push('/')"><ArrowLeft :size="16" />返回首页</button>
-    <header v-if="!homeMode" class="canvas-topbar">
+  <main class="canvas-page">
+    <header class="canvas-topbar">
       <button type="button" class="canvas-exit" aria-label="返回画布列表" title="返回画布列表" @click="returnToCanvases">
         <ArrowLeft :size="18" />
       </button>
@@ -1008,7 +1022,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
       </ElSelect>
       <span class="save-state" role="status" :class="{ failed: saveState.includes('失败') }">{{ uploadBusy ? '上传中…' : saveState }}</span>
     </header>
-    <div v-show="!homeMode" class="canvas-workspace" :class="{ 'hand-mode': handMode }" @contextmenu.prevent="contextMenu" @dblclick="($event.target as Element).closest('.vue-flow__pane') && contextMenu($event)" @pointerdown.capture="ignorePaneClick = false" @dragover.prevent="dragover" @drop.prevent="drop">
+    <div class="canvas-workspace" :class="{ 'hand-mode': handMode }" @contextmenu.prevent="contextMenu" @dblclick="($event.target as Element).closest('.vue-flow__pane') && contextMenu($event)" @pointerdown.capture="ignorePaneClick = false" @dragover.prevent="dragover" @drop.prevent="drop">
       <VueFlow v-model:nodes="nodes" v-model:edges="edges" id="creative-canvas" :node-types="nodeTypes" :default-edge-options="defaultEdgeOptions" :min-zoom="0.2" :max-zoom="8" :pan-on-drag="handMode ? true : [1, 2]" :selection-mode="SelectionMode.Partial" :selection-key-code="!handMode" :select-nodes-on-drag="!handMode" :snap-to-grid="snapEnabled" :snap-grid="[16, 16]" :delete-key-code="null" :zoom-on-double-click="false" :zoom-on-scroll="false" pan-on-scroll zoom-activation-key-code="Control" :nodes-draggable="canEdit" :nodes-connectable="canEdit" :connect-on-click="false" :is-valid-connection="(connection) => resolveConnections(connection).length > 0" :class="{ 'edges-hidden': !showEdges }" @connect="connect" @connect-start="connectStart" @connect-end="connectEnd" @edge-click="({ event, edge }) => showEdgeDisconnect(event, edge.id)" @move-end="({ flowTransform }) => viewport = flowTransform" @pane-click="paneClick">
         <template #connection-line="line">
           <path v-for="(path, index) in connectionPaths(line)" :key="index" :d="path"
@@ -1128,9 +1142,9 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
       :show-nav="previewItems.length > 1" :index-text="previewItems.length > 1 ? `${previewIndex + 1} / ${previewItems.length}` : ''"
       @prev="stepPreview(-1)" @next="stepPreview(1)" @close="previewItems = []"
     />
-    <AiChatPanel v-if="homeMode || ready" ref="chatPanel" v-model="chatPanelOpen" :canvas-id="homeMode ? homeCanvasId : activeId" :prepare-canvas="prepareChatCanvas" :references="homeMode ? [] : chatReferences" :boards="boards" :home-mode="homeMode" :home-loading="loadingBoards || loading || creating" :home-error="loadError" :rename-canvas="renameBoard" :delete-canvas="removeBoard" :create-canvas="createNamedBoard"
+    <AiChatPanel v-if="ready" ref="chatPanel" v-model="chatPanelOpen" :canvas-id="activeId" :prepare-canvas="prepareChatCanvas" :references="chatReferences" :boards="boards" :rename-canvas="renameBoard" :delete-canvas="removeBoard" :create-canvas="createNamedBoard"
       @apply-prompt="applyOptimizedPrompt"
-      @create-canvas="newBoard" @select-canvas="homeCanvasId = $event" @open-canvas="enterBoard" @canvas-changed="syncGenerationNodes" @busy-change="chatBusy = $event" />
+      @create-canvas="newBoard" @open-canvas="enterBoard" @canvas-changed="syncGenerationNodes" @busy-change="chatBusy = $event" />
     <Teleport to="body">
       <ElButton
         v-if="edgeDisconnect && flow.findEdge(edgeDisconnect.id)"
@@ -1148,10 +1162,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
 </template>
 
 <style scoped>
-.canvas-page { position: relative; height: 100dvh; background: transparent; color: var(--color-text); }
-.canvas-page.canvas-home { min-height: 100vh; height: auto; padding: clamp(100px, 15vh, 160px) clamp(24px, 7vw, 80px) 60px; }
-.canvas-home-back { position: fixed; top: 20px; left: 24px; z-index: 10; display: inline-flex; align-items: center; gap: 7px; border: 0; background: transparent; color: var(--color-muted); font-size: 12px; cursor: pointer; }
-.canvas-home-back:hover { color: var(--color-text); }
+.canvas-page { position: relative; height: 100dvh; color: var(--color-text); }
 .canvas-topbar, .canvas-controls, .chat-toggle {
   position: absolute;
   z-index: 20;
@@ -1228,7 +1239,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
 .canvas-menu button:hover { background: var(--color-surface-soft); }
 .canvas-menu-divider { display: block; height: 1px; margin: 4px 6px; background: var(--color-border); }
 .connection-menu-title { margin: 4px 8px 6px; color: var(--color-muted); font-size: 11px; }
-:deep(.vue-flow__node) { background: transparent; border: 0; padding: 0; }:deep(.vue-flow__node:hover .handle-icon) { opacity: 1; }:deep(.vue-flow__edge-path) { stroke: var(--color-primary); stroke-width: 2; }:deep(.vue-flow__edge.selected .vue-flow__edge-path) { stroke: var(--color-info); stroke-width: 3; }:deep(.vue-flow__edge.edge-node-active .vue-flow__edge-path) { stroke: var(--color-primary); }:deep(.vue-flow.edges-hidden .vue-flow__edge) { opacity: 0; pointer-events: none; }:deep(.vue-flow__minimap) { border: 1px solid var(--color-border); border-radius: 10px; background: color-mix(in srgb, var(--color-surface-base) 90%, transparent); margin: 0 24px 90px; overflow: hidden; }:deep(.vue-flow__minimap-mask) { fill: var(--color-surface); }:deep(.vue-flow__minimap-node) { fill: var(--color-muted); }
+:deep(.vue-flow__node) { background: transparent; border: 0; padding: 0; }:deep(.vue-flow__node:hover .handle-icon) { opacity: 1; }:deep(.vue-flow__edge-path) { stroke: var(--color-info); stroke-width: 1.5; stroke-dasharray: 6 8; animation: canvasEdgeFlow 2.8s linear infinite; }:deep(.vue-flow__edge.selected .vue-flow__edge-path) { stroke: var(--color-info); stroke-width: 2; }:deep(.vue-flow__edge.edge-node-active .vue-flow__edge-path) { stroke: var(--color-info); }:deep(.vue-flow.edges-hidden .vue-flow__edge) { opacity: 0; pointer-events: none; }:deep(.vue-flow__minimap) { border: 1px solid var(--color-border); border-radius: 10px; background: color-mix(in srgb, var(--color-surface-base) 90%, transparent); margin: 0 24px 90px; overflow: hidden; }:deep(.vue-flow__minimap-mask) { fill: var(--color-surface); }:deep(.vue-flow__minimap-node) { fill: var(--color-muted); }
+@keyframes canvasEdgeFlow { to { stroke-dashoffset: -28; } }
 .canvas-page { --el-bg-color: var(--color-surface-base); --el-bg-color-overlay: var(--color-surface-base); --el-fill-color-blank: var(--color-surface-base); --el-text-color-regular: var(--color-text); --el-text-color-primary: var(--color-text); --el-text-color-placeholder: var(--color-muted); --el-border-color: var(--color-border); --el-border-color-light: var(--color-border); --el-fill-color-light: var(--color-surface-soft); }
 :deep(.el-textarea__inner) { background: var(--color-surface-soft); color: var(--color-text); }:deep(.el-button) { background: var(--color-surface-soft); color: var(--color-text); border-color: var(--color-border); }:deep(.el-button:hover) { border-color: var(--color-border-strong); background: var(--color-surface-soft); }:deep(.el-button.is-disabled) { color: var(--color-faint); }
 .zoom-menu { display: flex; align-items: center; gap: 4px; padding: 8px 12px 4px; }
@@ -1254,5 +1266,5 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
   :deep(.vue-flow__minimap) { margin: 0 12px 180px; }
 }
 @media (max-height: 580px) { .empty-frames { display: none; } }
-@media (prefers-reduced-motion: reduce) { .canvas-controls :deep(button), .empty-actions :deep(button) { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .canvas-controls :deep(button), .empty-actions :deep(button) { transition: none; } :deep(.vue-flow__edge-path) { animation: none; } }
 </style>

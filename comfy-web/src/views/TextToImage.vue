@@ -1,7 +1,7 @@
 <script setup lang="ts">
 defineOptions({ name: 'TextToImage' })
 // Vue 核心：ref 创建响应式变量，onMounted 页面加载后执行，watch 监听变量变化，computed 计算属性
-import { ref, onMounted, onUnmounted, watch, computed, nextTick } from 'vue'
+import { ref, onActivated, onMounted, onUnmounted, watch, computed, nextTick } from 'vue'
 // 路由
 import { useRouter } from 'vue-router'
 // Element Plus UI 组件：输入框、下拉选择、滑块、数字输入框
@@ -691,6 +691,12 @@ function handleProjectManagerClose() {
   currentAssetId.value = undefined
 }
 
+onActivated(() => {
+  const { studioTab, studioPrompt } = window.history.state
+  if (studioTab === 'txt2img' || studioTab === 'img2img') activeTab.value = studioTab
+  if (studioPrompt) form.value.positive_prompt = studioPrompt
+})
+
 // ── 初始化 ────────────────────────────────────────────────
 onMounted(async () => {
   // 建立 WebSocket 连接，用于接收本地 ComfyUI 的实时进度
@@ -861,8 +867,6 @@ onUnmounted(() => {
 
 <template>
   <div class="page" :class="{ dragging: isDragging }">
-    <div class="orb orb-1" />
-    <div class="orb orb-2" />
 
     <div class="layout" :class="{ 'record-editing': showRecordEditor }">
       <!-- ── LEFT PANEL（编辑模式时隐藏） ── -->
@@ -870,8 +874,8 @@ onUnmounted(() => {
 
         <!-- tab bar -->
         <div class="tab-bar">
-          <button class="tab-btn" :class="{ active: activeTab === 'txt2img' }" @click="activeTab = 'txt2img'">文生图</button>
-          <button class="tab-btn" :class="{ active: activeTab === 'img2img' }" @click="activeTab = 'img2img'">图生图</button>
+          <SegmentedControl v-model="activeTab" label="生成方式" variant="prominent"
+            :options="[{ value: 'txt2img', label: '文生图' }, { value: 'img2img', label: '图生图' }]" />
         </div>
 
         <div class="panel-body" :class="{ 'panel-drag-over': isPanelDragOver }"

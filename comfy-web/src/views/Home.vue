@@ -1,226 +1,318 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-const router = useRouter()
+import { Activity, ArrowUp, Boxes, FolderClosed, Frame, Search, Sparkle } from '@lucide/vue'
+import SegmentedControl from '../components/SegmentedControl.vue'
+import { getCurrentUserName } from '../utils/user'
+import type { CanvasSummary } from '../api/apiService'
 
-const features = [
-  {
-    path: '/canvas',
-    title: 'AI 画布',
-    desc: '在画布上组织提示词和参考素材，连接图片、视频生成节点。',
-  },
-  {
-    path: '/image',
-    title: '图片生成',
-    desc: '基于 ComfyUI 的文生图、图生图工作台，支持多模型、多参数精细调控。',
-  },
-  {
-    path: '/video',
-    title: '视频生成',
-    desc: '输入文字或图片，生成连贯的 AI 视频内容，支持多种风格与时长。',
-  },
-  {
-    path: '/node-panel',
-    title: '节点面板',
-    desc: '全新的节点式创作模式，多面板逐级溯源提示词与参考素材，理清创作链路。',
-    hidden: true,
-  },
-  {
-    path: '/assets',
-    title: '我的资产',
-    desc: '集中管理图片、视频等生成内容，方便查看、复用与下载创作成果。',
-  },
+defineProps<{ recent: CanvasSummary[] }>()
+
+const router = useRouter()
+const userName = getCurrentUserName() || '个人空间'
+const modes = [{ value: 'generate', label: '生成' }, { value: 'canvas', label: '画布' }]
+const mode = ref('canvas')
+const prompt = ref('')
+const input = ref<HTMLInputElement>()
+const category = ref('精选')
+const search = ref('')
+const tools = [
+  { title: '导演台', desc: '从剧本到分镜', path: '/drama', cover: 'theatre' },
+  { title: '节点面板', desc: '串联多步创作', path: '/node-panel', cover: 'story' },
+  { title: '若晴画布', desc: '连接灵感，自由创作', path: '/canvas', cover: 'light' },
+  { title: '视频生成', desc: '让画面动起来', path: '/video', cover: 'dance' },
+  { title: '我的资产', desc: '查看和复用作品', path: '/assets', cover: 'edit' },
+  { title: '图片生成', desc: '描绘人物与场景', path: '/image', cover: 'face' },
+  { title: '模型管理', desc: '查看可用模型', path: '/models', cover: 'lantern' },
+  { title: '任务中心', desc: '查看任务进度', path: '/gecko', cover: 'rider' },
 ]
+const generators = [
+  { path: '/image', label: '文生图', cover: 'opera', tab: 'txt2img' },
+  { path: '/image', label: '图生图', cover: 'sunset', tab: 'img2img' },
+  { path: '/video', label: '文生视频', cover: 'stage', tab: 'txt2video' },
+  { path: '/video', label: '图生视频', cover: 'film', tab: 'img2video' },
+]
+const ideas = [
+  { cover: 'battle', title: '孤城守望', type: '古装短剧', prompt: '烽烟笼罩的古城前，五位披甲将士并肩而立，乌云间透出金光，低机位群像，史诗电影海报' },
+  { cover: 'snow', title: '踏雪而来', type: '古装短剧', prompt: '大雪纷飞，身披灰色毛领斗篷的年轻侠客凝望远山，侧脸特写，冷白色调，画面右侧留白' },
+  { cover: 'opera', title: '镜中双影', type: '东方美学', prompt: '两位身着红色戏服的女子背靠背，一位笑一位沉思，青黑色水墨背景，精致珠翠，戏曲海报' },
+  { cover: 'sunset', title: '日落之前', type: '人物写真', prompt: '日落时的少女侧脸特写，风吹起几缕发丝，暖橙色逆光照亮眼睛，浅景深，胶片质感' },
+  { cover: 'stage', title: '林间舞台', type: '环境设计', prompt: '清晨的阳光穿过古树，一名舞者站在林间圆形舞台上，薄雾升起，广角远景' },
+  { cover: 'city', title: '城市午后', type: '人物写真', prompt: '戴针织帽的女孩俯身看向镜头，午后城市天际线虚化，低角度广角摄影，自然光' },
+  { cover: 'light', title: '微光之门', type: '环境设计', prompt: '空旷的水面上漂浮着一扇巨大的方形光门，一个人站在门前，青蓝色雾气，极简构图' },
+  { cover: 'theatre', title: '纸上戏台', type: '东方美学', prompt: '暖金色灯光照亮小剧场中的纸雕舞台，层层帷幕与纸张折痕清晰可见，微缩景观摄影' },
+]
+const categories = ['精选', ...new Set(ideas.map(idea => idea.type))].map(label => ({ label, value: label }))
+const visibleIdeas = computed(() => ideas.filter(idea =>
+  (category.value === '精选' || idea.type === category.value)
+  && (idea.title + idea.type + idea.prompt).includes(search.value.trim()),
+))
+
+function openEditor(path: string, tab?: string) {
+  router.push({ path, state: { studioPrompt: prompt.value.trim(), studioTab: tab || '' } })
+}
+
+function useIdea(text: string) {
+  prompt.value = text
+  input.value?.focus({ preventScroll: true })
+  input.value?.scrollIntoView({ block: 'center' })
+}
 </script>
 
 <template>
-  <div class="home">
-    <main class="home-stage">
-      <section class="hero" aria-labelledby="home-title">
-        <h1 id="home-title" class="hero-title">若晴AI Studio</h1>
-        <p class="hero-sub">从提示词、参考素材到历史记录，用清晰的工作台承载连续创作流程。</p>
-      </section>
+  <main class="home studio-backdrop">
+    <header class="shortcuts">
+      <RouterLink to="/models"><Boxes :size="15" />模型管理</RouterLink>
+      <RouterLink to="/gecko"><Activity :size="15" />任务中心</RouterLink>
+      <RouterLink to="/assets"><FolderClosed :size="15" />我的资产</RouterLink>
+      <RouterLink to="/assets" class="user"><span>{{ userName }}</span><b>{{ userName.charAt(0) }}</b></RouterLink>
+    </header>
 
-      <section class="cards" aria-label="主要入口">
-        <button
-          v-for="feature in features"
-          v-show="!feature.hidden"
-          :key="feature.path"
-          type="button"
-          class="feature-card"
-          @click="router.push(feature.path)"
-        >
-          <h2 class="card-title">{{ feature.title }}</h2>
-          <p class="card-desc">{{ feature.desc }}</p>
+    <section class="hero" aria-labelledby="home-title">
+      <h1 id="home-title">{{ mode === 'canvas' ? '用画布，即刻创作' : '用文字，描绘灵感' }}</h1>
+      <SegmentedControl v-model="mode" variant="prominent" :options="modes" label="创作模式" />
+      <div v-if="mode === 'canvas'" class="launchers">
+        <RouterLink class="tile new" to="/canvas?create=1"><Sparkle :size="32" fill="currentColor" />新建画布</RouterLink>
+        <RouterLink class="tile recent" :to="recent[0] ? '/canvas?id=' + recent[0].id : '/canvas'">
+          <Frame :size="21" /><strong>{{ recent[0]?.name || '我的画布' }}</strong>
+        </RouterLink>
+        <RouterLink class="tile" to="/drama"><img src="/assets/studio/stage.webp" alt="" /><strong>导演台</strong></RouterLink>
+        <button class="tile film" @click="openEditor('/video', 'txt2video')">
+          <img src="/assets/studio/film.webp" alt="" /><strong>视频创作</strong>
         </button>
-      </section>
-    </main>
-  </div>
+      </div>
+      <div v-else class="launchers">
+        <button v-for="item in generators" :key="item.tab" class="tile" @click="openEditor(item.path, item.tab)">
+          <img :src="'/assets/studio/' + item.cover + '.webp'" alt="" /><strong>{{ item.label }}</strong>
+        </button>
+      </div>
+      <form class="composer" @submit.prevent="prompt.trim() && openEditor(mode === 'canvas' ? '/canvas' : '/image', mode === 'canvas' ? '' : 'txt2img')">
+        <input ref="input" v-model="prompt" aria-label="创作想法" :placeholder="mode === 'canvas' ? '输入想法或剧本，前往画布和 AI 一起创作' : '描述想要的画面，前往图片生成，或点击上方卡片选择创作方式'" />
+        <button :disabled="!prompt.trim()" :title="mode === 'canvas' ? '带入画布' : '带入图片生成'"><ArrowUp :size="18" /></button>
+      </form>
+    </section>
+
+    <section class="studios" aria-label="创作工具">
+      <RouterLink class="feature" to="/image">
+        <img src="/assets/studio/city.webp" alt="" />
+        <strong>若晴影像工作室</strong>
+        <span>从一张图片开始创作</span>
+      </RouterLink>
+      <div class="tools">
+        <RouterLink v-for="tool in tools" :key="tool.path" :to="tool.path" class="tool">
+          <img :src="'/assets/studio/' + tool.cover + '.webp'" alt="" />
+          <div><strong>{{ tool.title }}</strong><span>{{ tool.desc }}</span></div>
+        </RouterLink>
+      </div>
+    </section>
+
+    <section id="inspiration" aria-label="创作灵感">
+      <div class="filters">
+        <SegmentedControl v-model="category" variant="tabs" label="灵感分类" :options="categories" />
+        <label><Search :size="16" /><input v-model="search" type="search" placeholder="搜索灵感" aria-label="搜索灵感" /></label>
+      </div>
+      <h2>创作灵感</h2>
+      <div v-if="visibleIdeas.length" class="gallery">
+        <button v-for="idea in visibleIdeas" :key="idea.cover" :title="'使用提示词 · ' + idea.title" @click="useIdea(idea.prompt)">
+          <img :src="'/assets/studio/' + idea.cover + '.webp'" alt="" />
+          <span>{{ idea.title }}</span>
+        </button>
+      </div>
+      <p v-else>没有找到相关灵感，试试其他关键词或分类。</p>
+    </section>
+  </main>
 </template>
 
 <style scoped>
 .home {
   min-height: 100vh;
-  position: relative;
-  overflow: hidden;
-  padding: 48px clamp(28px, 5vw, 96px);
-  animation: page-enter 0.5s ease both;
+  padding: 20px clamp(20px, 2.1vw, 40px) 48px;
+  font-size: 14px;
 }
-
-.home-stage {
-  position: relative;
-  z-index: 1;
-  min-height: calc(100vh - 96px);
-  display: grid;
-  grid-template-columns: minmax(500px, 1.1fr) minmax(520px, 0.9fr);
+a, button { text-decoration: none; color: inherit; cursor: pointer; }
+button, input { border: 0; background: none; }
+input { flex: 1; min-width: 0; }
+input::placeholder { color: var(--color-faint); }
+strong, h2 { font-weight: 600; }
+.shortcuts, .shortcuts a, .composer, .composer button, .filters, .filters label, .tool {
+  display: flex;
   align-items: center;
-  gap: clamp(42px, 5vw, 80px);
 }
-
-.hero {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 18px;
+.shortcuts { justify-content: flex-end; gap: 8px; margin-right: -20px; }
+.shortcuts a, .filters label {
+  height: 36px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  border-radius: var(--radius-sm);
+  padding: 0 12px;
+  gap: 7px;
+  font-size: 13px;
 }
-
-.hero-title {
-  max-width: 680px;
-  font-size: 50px;
-  font-weight: 900;
-  color: var(--color-white);
-  letter-spacing: 0;
-  line-height: 1.02;
-  white-space: nowrap;
-  margin: 0;
-  text-shadow: 0 14px 44px rgba(var(--color-white-rgb), 0.12);
+.shortcuts a:hover, .tool:hover { background-color: var(--color-selected); }
+.shortcuts .user { padding-right: 5px; gap: 12px; }
+.user span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; max-width: 110px; }
+.user b {
+  display: grid;
+  place-items: center;
+  background: var(--color-highlight);
+  color: var(--color-bg);
+  border-radius: 50%;
+  width: 24px;
+  height: 24px;
 }
-
-.hero-sub {
-  max-width: 520px;
-  margin: 0;
-  color: var(--color-muted);
-  font-size: 15px;
-  line-height: 1.7;
-  letter-spacing: 0;
+.hero { display: flex; flex-direction: column; align-items: center; margin: 24px auto 48px; }
+h1 { margin-bottom: 20px; font-size: 30px; line-height: 42px; font-weight: 700; }
+.launchers, .gallery {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
 }
-
-.cards {
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
-  width: 100%;
-  max-width: 520px;
-}
-
-.feature-card {
+.launchers { width: min(1200px, 100%); margin: 36px 0 32px; }
+.tile, .feature, .gallery button {
   position: relative;
-  border: 1px solid rgba(var(--color-white-rgb), 0.13);
-  border-radius: 24px;
-  background: rgba(var(--color-white-rgb), 0.03);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: 0 8px 32px rgba(var(--color-black-rgb), 0.3);
   overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-base);
+  text-align: left;
+  isolation: isolate;
 }
-
-.feature-card::before {
+.tile {
+  aspect-ratio: 16 / 9;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 0 0 1px var(--color-surface-soft);
+}
+.tile.new {
+  background: radial-gradient(circle, var(--color-border) 1px, transparent 1px) center / 22px 22px,
+    linear-gradient(var(--color-surface-base), var(--color-raised));
+  gap: 6px;
+  font-size: 12px;
+}
+.new svg { padding: 8px; background: var(--color-white); color: var(--color-bg); border-radius: 9px; }
+.tile.recent { background: var(--color-selected); }
+.recent svg { color: var(--color-muted); }
+.tile img, .feature img, .gallery img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: -2;
+  transition: transform .24s;
+}
+.tile:not(.new)::before, .feature::before, .gallery button::before {
   content: '';
   position: absolute;
   inset: 0;
-  pointer-events: none;
-  background:
-    linear-gradient(135deg, rgba(var(--color-white-rgb), 0.16), transparent 42%),
-    radial-gradient(circle at 82% 12%, rgba(var(--color-white-rgb), 0.14), transparent 30%);
-  opacity: 0.5;
+  z-index: -1;
+  background: linear-gradient(transparent 62%, rgba(var(--color-black-rgb), .65));
 }
-
-.feature-card {
-  min-height: 168px;
-  padding: 36px 40px;
+.tile:hover img, .feature:hover img, .gallery button:hover img { transform: scale(1.04); }
+.tile:hover { box-shadow: inset 0 0 0 1px var(--color-border-strong); }
+.tile strong {
+  position: absolute;
+  bottom: 9px;
+  left: 12px;
+  right: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: 13px;
+}
+.composer {
+  width: min(1000px, 93%);
+  height: 70px;
+  gap: 12px;
+  padding: 0 15px;
+  background: linear-gradient(var(--color-surface-base), var(--color-raised));
+  border: 1px solid var(--color-surface-soft);
+  border-radius: 20px;
+}
+.composer:focus-within, .filters label:focus-within { border-color: var(--color-border-strong); }
+.composer input { height: 100%; }
+.composer button {
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--color-white);
+  color: var(--color-bg);
+}
+.composer button:disabled { background: var(--color-track); color: var(--color-faint); cursor: default; }
+.studios { display: grid; grid-template-columns: min(23%, 360px) minmax(0, 1fr); gap: 18px; }
+.feature {
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 16px;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 0.3s, background 0.3s, transform 0.2s, box-shadow 0.2s;
+  justify-content: flex-end;
+  padding: 16px 18px;
 }
-
-.feature-card:hover,
-.feature-card:focus-visible {
-  border-color: rgba(var(--color-white-rgb), 0.24);
-  background: rgba(var(--color-white-rgb), 0.045);
-  transform: translateY(-3px);
-  box-shadow: var(--shadow-soft);
+.feature::before { background: linear-gradient(transparent 30%, rgba(var(--color-black-rgb), .85)); }
+.feature strong { font-size: 21px; }
+.feature span { font-size: 13px; color: var(--color-text-soft); }
+.tools {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(2, 96px);
+  grid-auto-columns: minmax(280px, 1fr);
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scroll-snap-type: x proximity;
 }
-
-.card-title {
-  position: relative;
-  z-index: 1;
-  margin: 0;
-  color: var(--color-text);
-  font-size: 28px;
-  font-weight: 800;
-  letter-spacing: 0;
+.tool {
+  background: var(--color-surface-base);
+  border-radius: var(--radius-lg);
+  padding: 5px;
+  gap: 14px;
+  scroll-snap-align: start;
 }
-
-.card-desc {
-  position: relative;
-  z-index: 1;
-  margin: 0;
-  color: rgba(var(--color-text-soft-rgb), 0.48);
-  font-size: 14px;
-  line-height: 1.7;
+.tool:first-child { background: linear-gradient(105deg, rgba(var(--color-info-rgb), .18), #182431); }
+.tool:nth-child(3) { background: linear-gradient(105deg, #1d4248, #182a2c); }
+.tool img { width: 48%; height: 100%; object-fit: cover; border-radius: 12px; }
+.tool span { display: block; font-size: 12px; margin-top: 6px; color: var(--color-muted); }
+.tool:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+#inspiration { margin-top: 40px; }
+.filters { justify-content: space-between; gap: 20px; }
+.filters label { width: min(30%, 312px); color: var(--color-muted); flex-shrink: 0; }
+.filters input { color: var(--color-text); }
+h2 { margin: 20px 0 18px 15px; }
+.gallery button { aspect-ratio: 2; border-radius: var(--radius-md); }
+.gallery span { position: absolute; bottom: 12px; left: 14px; }
+#inspiration p { color: var(--color-muted); text-align: center; padding: 32px 0; }
+@media (max-width: 1350px) {
+  .shortcuts { margin-right: 0; }
+  .studios { grid-template-columns: 26% minmax(0, 1fr); gap: 10px; }
+  .tools { grid-template-rows: repeat(2, 80px); grid-auto-columns: minmax(241px, 1fr); }
+  .tool { gap: 10px; }
+  .tool img { width: 44%; }
+  .feature strong { font-size: 18px; }
 }
-
-@media (max-width: 1200px) {
-  .home-stage {
-    grid-template-columns: minmax(0, 1fr) minmax(420px, 1fr);
-    gap: 36px;
-  }
-
-  .hero-title {
-    font-size: 38px;
-  }
-}
-
 @media (max-width: 900px) {
-  .home-stage {
-    grid-template-columns: 1fr;
-  }
-
-  .cards {
-    max-width: none;
-  }
+  .hero { margin-bottom: 28px; }
+  .launchers { margin: 26px 0 22px; }
+  .composer { width: 100%; height: 58px; }
+  .studios { display: block; }
+  .feature { min-height: 160px; margin-bottom: 8px; }
+  .feature img { object-position: center 32%; }
+  .filters { flex-direction: column-reverse; gap: 12px; }
+  .filters label { width: 100%; }
+  .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-
-@media (max-width: 768px) {
-  .home {
-    padding: 28px 20px;
-  }
-
-  .home-stage {
-    min-height: auto;
-    grid-template-columns: 1fr;
-  }
-
-  .hero-title {
-    font-size: 29px;
-  }
-
-  .cards {
-    max-width: none;
-  }
-}
-
-@media (max-width: 480px) {
-  .home {
-    padding-inline: 16px;
-  }
-
-  .hero-title {
-    font-size: 25px;
-  }
+@media (max-width: 760px) {
+  .home { padding: 12px; }
+  .shortcuts a { padding-inline: 8px; height: 32px; font-size: 12px; }
+  .shortcuts a:first-child, .shortcuts .user span { display: none; }
+  .shortcuts .user { padding: 3px; }
+  h1 { font-size: 23px; margin-bottom: 12px; }
+  .launchers { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 20px 0 14px; }
+  .tile { border-radius: 11px; }
+  .tile strong, .gallery span { left: 8px; bottom: 5px; font-size: 12px; }
+  .composer { padding-inline: 10px; font-size: 13px; border-radius: 14px; }
+  .feature { min-height: 140px; }
+  #inspiration { margin-top: 24px; }
+  .gallery button { aspect-ratio: 1.4; }
+  h2 { margin: 15px 0; }
 }
 </style>

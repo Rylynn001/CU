@@ -115,12 +115,14 @@ onMounted(load)
 
 <style scoped>
 .detail-page {
-  padding: 28px 48px 40px;
+  padding: 30px clamp(16px, 3vw, 40px) 40px;
   overflow-y: auto;
   height: 100%;
 }
 
 .page-head {
+  gap: 12px;
+  flex-wrap: wrap;
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
@@ -208,7 +210,6 @@ onMounted(load)
 }
 .btn-primary:hover { background: rgba(var(--color-white-rgb), 0.14); }
 
-/* 统一为参数面板的玻璃风格 */
 .style-tag,
 .ep-badge,
 .ep-status {
@@ -217,7 +218,7 @@ onMounted(load)
   color: var(--color-muted);
 }
 .ep-card {
-  background: linear-gradient(180deg, rgba(var(--color-surface-rgb), 0.5), rgba(var(--color-surface-rgb), 0.34));
+  background: var(--color-surface-base);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-soft);
@@ -225,7 +226,7 @@ onMounted(load)
 }
 .ep-card:hover {
   border-color: rgba(var(--color-white-rgb), 0.24);
-  background: linear-gradient(180deg, rgba(var(--color-surface-rgb), 0.54), rgba(var(--color-surface-rgb), 0.4));
+  background: var(--color-raised);
 }
 .ep-number {
   background: rgba(var(--color-white-rgb), 0.08);
@@ -236,13 +237,10 @@ onMounted(load)
   color: var(--color-muted);
 }
 .btn-primary {
-  background: rgba(var(--color-white-rgb), 0.12);
-  border: 1px solid rgba(var(--color-white-rgb), 0.24);
-  color: var(--color-text);
-  box-shadow: 0 12px 32px rgba(var(--color-black-rgb), 0.24);
+  background: var(--color-text);
+  color: var(--color-bg);
+  border: 0;
+  box-shadow: none;
 }
-.btn-primary:hover {
-  background: rgba(var(--color-white-rgb), 0.18);
-  border-color: rgba(var(--color-white-rgb), 0.34);
-}
+.btn-primary:hover { background: var(--color-highlight); }
 </style>

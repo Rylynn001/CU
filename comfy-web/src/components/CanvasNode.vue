@@ -213,6 +213,26 @@ function handleCommand(command: string) {
 
 <template>
   <article ref="nodeArticle" class="canvas-node" :class="{ selected, generating: busy }" :style="{ width: data.width ? `${data.width}px` : undefined, height: data.height ? `${data.height}px` : undefined }" @dblclick.stop="isDirector ? actions.openDirector(id) : previewMedia()">
+    <button
+      v-if="data.handles.some(handle => handle.type === 'target')"
+      type="button"
+      class="node-add node-add-left nodrag nopan"
+      aria-label="连接上游节点"
+      title="连接上游节点"
+      @pointerdown.stop
+      @mousedown.stop
+      @click.stop="actions.openConnectionMenu(id, 'target', { x: $event.clientX, y: $event.clientY })"
+    >+</button>
+    <button
+      v-if="data.handles.some(handle => handle.type === 'source')"
+      type="button"
+      class="node-add node-add-right nodrag nopan"
+      aria-label="连接下游节点"
+      title="连接下游节点"
+      @pointerdown.stop
+      @mousedown.stop
+      @click.stop="actions.openConnectionMenu(id, 'source', { x: $event.clientX, y: $event.clientY })"
+    >+</button>
     <header class="node-header">
       <component :is="isDirector ? Box : isText ? FileText : isVideo ? Video : Image" class="node-kind-icon" :size="14" aria-hidden="true" />
       <input
@@ -395,6 +415,33 @@ function handleCommand(command: string) {
 
 .canvas-node.selected { z-index: 2; }
 
+.node-add {
+  position: absolute;
+  top: 50%;
+  z-index: 5;
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 50%;
+  background: var(--color-surface-base);
+  color: var(--color-info);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%);
+  transition: opacity .16s ease, border-color .16s ease, background .16s ease;
+}
+.node-add-left { left: -34px; }
+.node-add-right { right: -34px; }
+.canvas-node:hover .node-add,
+.canvas-node:focus-within .node-add { opacity: 1; pointer-events: auto; }
+.node-add:hover { border-color: var(--color-info); background: color-mix(in srgb, var(--color-info) 12%, var(--color-surface-base)); }
+
 .node-header {
   display: flex;
   align-items: center;
@@ -449,8 +496,8 @@ function handleCommand(command: string) {
   --el-card-border-color: var(--color-border);
   --el-card-bg-color: var(--color-surface-base);
   min-height: 100px;
-  border-radius: 16px;
-  box-shadow: 0 8px 24px rgba(var(--color-black-rgb), .18);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(var(--color-black-rgb), .14);
 }
 .node-card :deep(.el-textarea__inner) { padding: 10px; line-height: 1.7; resize: none; box-shadow: none; border-radius: 10px; }
 
@@ -680,15 +727,15 @@ function handleCommand(command: string) {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 14px;
+  height: 14px;
   border: 0;
   border-radius: 0;
   background: transparent;
   color: var(--color-muted);
 }
-:deep(.node-handle.vue-flow__handle-left) { left: -12px; }
-:deep(.node-handle.vue-flow__handle-right) { right: -12px; }
+:deep(.node-handle.vue-flow__handle-left) { left: -9px; }
+:deep(.node-handle.vue-flow__handle-right) { right: -9px; }
 :deep(.node-handle)::before { content: ''; position: absolute; inset: -13px; border-radius: 50%; }
 :deep(.handle-icon) {
   pointer-events: none;

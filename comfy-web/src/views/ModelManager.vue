@@ -96,14 +96,11 @@ onMounted(() => {
 
 <template>
   <div class="manager-page">
-    <div class="orb orb-1" />
-    <div class="orb orb-2" />
 
     <div class="manager-wrap">
       <!-- header -->
       <div class="page-header">
         <div class="header-left">
-          <span class="breath-dot" />
           <h1 class="page-title">模型管理</h1>
         </div>
         <div class="header-actions">
@@ -215,25 +212,6 @@ onMounted(() => {
   padding: 40px 48px;
 }
 
-.orb {
-  position: fixed;
-  border-radius: 50%;
-  filter: blur(90px);
-  pointer-events: none;
-  z-index: 0;
-  animation: breathe 7s ease-in-out infinite;
-}
-.orb-1 {
-  width: 500px; height: 500px;
-  background: radial-gradient(circle, rgba(var(--color-white-rgb), 0.12) 0%, transparent 70%);
-  top: -120px; left: -80px;
-}
-.orb-2 {
-  width: 400px; height: 400px;
-  background: radial-gradient(circle, rgba(var(--color-white-rgb), 0.1) 0%, transparent 70%);
-  bottom: -100px; right: -60px;
-  animation-delay: 3.5s;
-}
 
 .manager-wrap {
   position: relative;
@@ -258,18 +236,12 @@ onMounted(() => {
   gap: 10px;
 }
 
-.breath-dot {
-  width: 8px; height: 8px;
-  border-radius: 50%;
-  background: rgba(var(--color-white-rgb), 0.14);
-  animation: pulse-dot 2.5s ease-in-out infinite;
-}
 
 .page-title {
   font-size: 22px;
   font-weight: 600;
   color: rgba(var(--color-white-rgb), 0.9);
-  letter-spacing: 2px;
+  letter-spacing: 0;
   margin: 0;
 }
 
@@ -297,9 +269,9 @@ onMounted(() => {
   gap: 6px;
   padding: 8px 16px;
   border-radius: 10px;
-  background: linear-gradient(135deg, rgba(var(--color-white-rgb), 0.14), rgba(var(--color-white-rgb), 0.82));
+  background: var(--color-text);
   border: none;
-  color: var(--color-white);
+  color: var(--color-bg);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -324,7 +296,6 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  animation: breathe-border 4s ease-in-out infinite;
 }
 
 .config-title {
@@ -366,9 +337,9 @@ onMounted(() => {
 .save-btn {
   padding: 7px 20px;
   border-radius: 8px;
-  background: linear-gradient(135deg, rgba(var(--color-white-rgb), 0.14), rgba(var(--color-white-rgb), 0.82));
+  background: var(--color-text);
   border: none;
-  color: var(--color-white);
+  color: var(--color-bg);
   font-size: 12px;
   cursor: pointer;
   transition: opacity 0.2s;
@@ -394,7 +365,6 @@ onMounted(() => {
   gap: 8px;
   overflow: hidden;
   transition: border-color 0.3s, background 0.3s, transform 0.2s;
-  animation: breathe-border 5s ease-in-out infinite;
 }
 .model-card:hover {
   border-color: rgba(var(--color-white-rgb), 0.4);
@@ -501,6 +471,7 @@ onMounted(() => {
 
 @media (max-width: 768px) {
   .manager-page { padding: 24px 20px; }
-  .model-grid { grid-template-columns: 1fr 1fr; }
+  .page-header { flex-wrap: wrap; gap: 12px; }
+  .model-grid { grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); }
 }
 </style>

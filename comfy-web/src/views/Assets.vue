@@ -3,6 +3,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElDialog, ElInput } from 'element-plus'
 import MediaViewer from '../components/MediaViewer.vue'
 import AssetGrid from '../components/AssetGrid.vue'
+import SegmentedControl from '../components/SegmentedControl.vue'
 import RecordContextMenu from '../components/RecordContextMenu.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ProjectTeamDialog from '../components/ProjectTeamDialog.vue'
@@ -504,8 +505,6 @@ onUnmounted(() => {
 
 <template>
   <div class="page">
-    <div class="orb orb-1" />
-    <div class="orb orb-2" />
 
     <div class="layout">
       <!-- ── 左侧导航 ── -->
@@ -575,9 +574,9 @@ onUnmounted(() => {
             <h2 class="title">我的资产</h2>
             <div class="header-right">
               <div class="filter-bar">
-                <button class="filter-btn" :class="{ active: activeFilter === 'all' }" @click="setFilter('all')">全部</button>
-                <button class="filter-btn" :class="{ active: activeFilter === 'picture' }" @click="setFilter('picture')">图片</button>
-                <button class="filter-btn" :class="{ active: activeFilter === 'video' }" @click="setFilter('video')">视频</button>
+                <SegmentedControl :model-value="activeFilter" label="资产类型" variant="tabs"
+                  :options="[{ value: 'all', label: '全部' }, { value: 'picture', label: '图片' }, { value: 'video', label: '视频' }]"
+                  @update:model-value="setFilter" />
               </div>
               <div class="filter-bar">
                 <button class="filter-btn" :class="{ active: favoriteTag === 0 }" @click="setFavoriteTag(0)">生成记录</button>
@@ -810,25 +809,6 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
-.orb {
-  position: fixed;
-  border-radius: 50%;
-  filter: blur(90px);
-  pointer-events: none;
-  z-index: 0;
-  animation: breathe 6s ease-in-out infinite;
-}
-.orb-1 {
-  width: 500px; height: 500px;
-  background: radial-gradient(circle, rgba(var(--color-white-rgb), 0.12) 0%, transparent 70%);
-  top: -140px; left: 40px;
-}
-.orb-2 {
-  width: 400px; height: 400px;
-  background: radial-gradient(circle, rgba(var(--color-white-rgb), 0.08) 0%, transparent 70%);
-  bottom: -100px; right: 60px;
-  animation-delay: 3s;
-}
 
 /* ── 布局 ── */
 .layout {
@@ -840,9 +820,9 @@ onUnmounted(() => {
 
 /* ── 侧边栏 ── */
 .sidebar {
-  width: 220px;
+  width: 180px;
   flex-shrink: 0;
-  padding: 40px 12px 40px 16px;
+  padding: 30px 12px;
   border-right: 1px solid rgba(var(--color-white-rgb), 0.06);
   display: flex;
   flex-direction: column;
@@ -990,10 +970,12 @@ onUnmounted(() => {
 .main {
   flex: 1;
   min-width: 0;
-  padding: 40px 32px;
+  padding: 30px clamp(14px, 2.4vw, 40px);
 }
 
 .header {
+  gap: 12px;
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1004,11 +986,12 @@ onUnmounted(() => {
   font-size: 26px;
   font-weight: 600;
   color: rgba(var(--color-white-rgb), 0.9);
-  letter-spacing: 2px;
+  letter-spacing: 0;
   margin: 0;
 }
 
 .header-right {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1302,7 +1285,7 @@ onUnmounted(() => {
 /* ── 资产网格 ── */
 .gallery {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
   gap: 20px;
 }
 .gallery-item {
@@ -1517,5 +1500,15 @@ onUnmounted(() => {
 .inline-input {
   background: rgba(var(--color-white-rgb), 0.07);
   border-color: rgba(var(--color-white-rgb), 0.22);
+}
+
+@media (max-width: 900px) {
+  .layout { flex-direction: column; }
+  .sidebar { width: 100%; padding: 14px; border: 0; }
+  .sidebar-section { flex-direction: row; }
+  .sidebar-projects { max-height: 220px; overflow-y: auto; }
+  .main { padding-top: 12px; }
+  .header { margin-bottom: 16px; }
+  .header-right { gap: 8px; }
 }
 </style>

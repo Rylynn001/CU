@@ -2,6 +2,10 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 
 const router = createRouter({
   history: createWebHashHistory(),
+  scrollBehavior(to) {
+    if (to.hash === '#inspiration') return { el: '#inspiration', top: 16 }
+    return { top: 0 }
+  },
   routes: [
     { path: '/login', name: 'Login', component: () => import('../views/Login.vue'), meta: { public: true } },
     { path: '/', name: 'Home', component: () => import('../views/Home.vue') },

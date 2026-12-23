@@ -2017,9 +2017,8 @@ onMounted(async () => {
 .export-empty { padding: 24px 0; }
 
 /* 统一为参数面板风格 */
-.studio {
-  background: transparent;
-}
+.topbar, .sidebar { background: var(--color-surface-base); }
+.topbar { overflow-x: auto; gap: 16px; white-space: nowrap; }
 
 .topbar,
 .sidebar,
@@ -2036,7 +2035,7 @@ onMounted(async () => {
 .prod-card,
 .dub-card,
 .export-card {
-  background: linear-gradient(180deg, rgba(var(--color-surface-rgb), 0.5), rgba(var(--color-surface-rgb), 0.34));
+  background: var(--color-surface-base);
   border: 1px solid var(--color-border);
   backdrop-filter: var(--glass-blur);
 }
@@ -2090,15 +2089,12 @@ onMounted(async () => {
 }
 
 .btn-primary {
-  background: rgba(var(--color-white-rgb), 0.12);
-  border: 1px solid rgba(var(--color-white-rgb), 0.24);
-  color: var(--color-text);
-  box-shadow: 0 12px 32px rgba(var(--color-black-rgb), 0.24);
+  background: var(--color-text);
+  color: var(--color-bg);
+  border: 0;
+  box-shadow: none;
 }
-.btn-primary:hover {
-  background: rgba(var(--color-white-rgb), 0.18);
-  border-color: rgba(var(--color-white-rgb), 0.34);
-}
+.btn-primary:hover { background: var(--color-highlight); }
 
 .btn-gen-sample {
   border-color: var(--color-border);

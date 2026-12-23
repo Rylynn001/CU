@@ -175,7 +175,7 @@ onMounted(() => {
 
 <style scoped>
 .gecko-page {
-  padding: 40px 32px;
+  padding: 32px clamp(14px, 3vw, 40px);
 }
 
 .header {
@@ -189,7 +189,7 @@ onMounted(() => {
   font-size: 26px;
   font-weight: 600;
   color: rgba(var(--color-white-rgb), 0.9);
-  letter-spacing: 2px;
+  letter-spacing: 0;
   margin: 0;
 }
 
@@ -216,13 +216,16 @@ onMounted(() => {
 }
 
 .table-panel {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
   flex: 1;
   min-width: 0;
 }
 
 .gecko-task-table {
-  --el-table-bg-color: rgba(var(--color-surface-rgb), 0.44);
-  --el-table-tr-bg-color: rgba(var(--color-surface-rgb), 0.34);
+  --el-table-bg-color: var(--color-surface-base);
+  --el-table-tr-bg-color: var(--color-surface-base);
   --el-table-header-bg-color: rgba(var(--color-white-rgb), 0.08);
   --el-table-row-hover-bg-color: rgba(var(--color-white-rgb), 0.08);
   --el-table-current-row-bg-color: rgba(var(--color-white-rgb), 0.1);

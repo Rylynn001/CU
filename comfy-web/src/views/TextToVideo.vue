@@ -1,7 +1,7 @@
 <script setup lang="ts">
 defineOptions({ name: 'TextToVideo' })
 // Vue 核心
-import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
+import { ref, onActivated, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
 // Element Plus UI 组件
 import { ElSelect, ElOption, ElSlider } from 'element-plus'
 import { UploadFilled } from '@element-plus/icons-vue'
@@ -642,6 +642,12 @@ function handleProjectManagerClose() {
   currentAssetId.value = undefined
 }
 
+onActivated(() => {
+  const { studioTab, studioPrompt } = window.history.state
+  if (studioTab === 'txt2video' || studioTab === 'img2video') activeTab.value = studioTab
+  if (studioPrompt) prompt.value = studioPrompt
+})
+
 // ── 初始化 ──
 onMounted(async () => {
   try {
@@ -759,16 +765,14 @@ onUnmounted(() => {
 
 <template>
   <div class="page" :class="{ dragging: isDragging }">
-    <div class="orb orb-1" />
-    <div class="orb orb-2" />
 
     <div class="layout" :class="{ 'record-editing': showRecordEditor }">
       <!-- ── 左侧参数面板 ── -->
       <aside class="left-panel" v-show="!showRecordEditor">
         <!-- tab bar -->
         <div class="tab-bar">
-          <button class="tab-btn" :class="{ active: activeTab === 'txt2video' }" @click="activeTab = 'txt2video'">文生视频</button>
-          <button class="tab-btn" :class="{ active: activeTab === 'img2video' }" @click="activeTab = 'img2video'">图生视频</button>
+          <SegmentedControl v-model="activeTab" label="生成方式" variant="prominent"
+            :options="[{ value: 'txt2video', label: '文生视频' }, { value: 'img2video', label: '图生视频' }]" />
         </div>
 
         <div class="panel-body" :class="{ 'panel-drag-over': isPanelDragOver }"

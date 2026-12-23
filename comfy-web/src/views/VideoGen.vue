@@ -26,8 +26,6 @@ async function handleGenerate() {
 
 <template>
   <div class="page">
-    <div class="orb orb-1" />
-    <div class="orb orb-2" />
 
     <div class="layout">
       <!-- LEFT PANEL -->
@@ -101,26 +99,6 @@ async function handleGenerate() {
   min-height: 100vh;
   position: relative;
   overflow: hidden;
-}
-
-.orb {
-  position: fixed;
-  border-radius: 50%;
-  filter: blur(90px);
-  pointer-events: none;
-  z-index: 0;
-  animation: breathe 6s ease-in-out infinite;
-}
-.orb-1 {
-  width: 500px; height: 500px;
-  background: radial-gradient(circle, rgba(var(--color-white-rgb), 0.16) 0%, transparent 70%);
-  top: -140px; left: 40px;
-}
-.orb-2 {
-  width: 400px; height: 400px;
-  background: radial-gradient(circle, rgba(var(--color-white-rgb), 0.12) 0%, transparent 70%);
-  bottom: -100px; right: 60px;
-  animation-delay: 3s;
 }
 
 .layout {

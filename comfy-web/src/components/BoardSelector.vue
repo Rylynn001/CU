@@ -47,7 +47,7 @@ function submitRename() {
 </script>
 
 <template>
-  <div class="bs-page">
+  <div class="bs-page studio-backdrop">
     <!-- 右上角新建按钮（fixed 定位） -->
     <button class="btn-create" @click="showCreate = true">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
@@ -151,7 +151,7 @@ function submitRename() {
 <style scoped>
 .bs-page {
   min-height: 100vh;
-  padding: 48px 56px;
+  padding: 24px clamp(16px, 3vw, 48px);
   animation: page-enter 0.4s ease both;
 }
 
@@ -202,30 +202,26 @@ function submitRename() {
   padding: 10px 20px;
   border-radius: 12px;
   border: 1px solid rgba(var(--color-white-rgb), 0.18);
-  background: rgba(var(--color-white-rgb), 0.08);
-  color: rgba(var(--color-white-rgb), 0.85);
+  background: var(--color-text);
+  color: var(--color-bg);
   font-size: 13px;
   cursor: pointer;
   transition: all 0.2s;
 }
-.btn-create:hover {
-  background: rgba(var(--color-white-rgb), 0.14);
-  border-color: rgba(var(--color-white-rgb), 0.28);
-  color: var(--color-white);
-}
+.btn-create:hover { background: var(--color-highlight); }
 
 /* ── 卡片网格 ── */
 .bs-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 18px;
+  gap: 10px;
 }
 
 .bs-card {
   position: relative;
   border: 1px solid var(--color-border);
   border-radius: 16px;
-  background: rgba(var(--color-white-rgb), 0.035);
+  background: var(--color-surface-base);
   overflow: hidden;
   cursor: pointer;
   animation: card-in 0.35s ease both;

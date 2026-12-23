@@ -184,5 +184,6 @@ export interface CanvasActions {
   duplicate: (id: string) => void
   remove: (id: string) => void
   optimizePrompt: (id: string, skillId: string) => Promise<boolean>
+  openConnectionMenu: (id: string, handleType: 'source' | 'target', point: { x: number; y: number }) => void
 }
 export const canvasActionsKey: InjectionKey<CanvasActions> = Symbol('canvasActions')

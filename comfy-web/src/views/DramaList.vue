@@ -175,12 +175,14 @@ onMounted(load)
 
 <style scoped>
 .drama-page {
-  padding: 28px 48px 40px;
+  padding: 30px clamp(16px, 3vw, 40px) 40px;
   overflow-y: auto;
   height: 100%;
 }
 
 .page-head {
+  gap: 12px;
+  flex-wrap: wrap;
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
@@ -192,8 +194,8 @@ onMounted(load)
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+  gap: 12px;
 }
 
 .project-card {
@@ -291,7 +293,7 @@ onMounted(load)
 }
 .modal {
   background: var(--color-bg); border: 1px solid rgba(var(--color-white-rgb), 0.1);
-  border-radius: 16px; padding: 32px; width: 460px;
+  border-radius: 16px; padding: 28px; width: min(460px, 94vw);
   box-shadow: 0 24px 64px rgba(var(--color-black-rgb), 0.6);
 }
 .modal-title { font-size: 19px; font-weight: 700; color: var(--color-white); margin: 0 0 6px; }
@@ -325,9 +327,8 @@ onMounted(load)
 }
 .btn-ghost:hover { background: rgba(var(--color-white-rgb), 0.1); }
 
-/* 统一为参数面板的玻璃风格 */
 .project-card {
-  background: linear-gradient(180deg, rgba(var(--color-surface-rgb), 0.5), rgba(var(--color-surface-rgb), 0.34));
+  background: var(--color-surface-base);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-soft);
@@ -335,7 +336,7 @@ onMounted(load)
 }
 .project-card:hover {
   border-color: rgba(var(--color-white-rgb), 0.24);
-  background: linear-gradient(180deg, rgba(var(--color-surface-rgb), 0.54), rgba(var(--color-surface-rgb), 0.4));
+  background: var(--color-raised);
   box-shadow: var(--shadow-lift);
 }
 .card-film-strip {
@@ -357,17 +358,14 @@ onMounted(load)
   border-top: 1px solid var(--color-border);
 }
 .btn-primary {
-  background: rgba(var(--color-white-rgb), 0.12);
-  border: 1px solid rgba(var(--color-white-rgb), 0.24);
-  color: var(--color-text);
-  box-shadow: 0 12px 32px rgba(var(--color-black-rgb), 0.24);
+  background: var(--color-text);
+  color: var(--color-bg);
+  border: 0;
+  box-shadow: none;
 }
-.btn-primary:hover {
-  background: rgba(var(--color-white-rgb), 0.18);
-  border-color: rgba(var(--color-white-rgb), 0.34);
-}
+.btn-primary:hover { background: var(--color-highlight); }
 .empty-card {
-  background: linear-gradient(180deg, rgba(var(--color-surface-rgb), 0.42), rgba(var(--color-surface-rgb), 0.3));
+  background: var(--color-surface-base);
   border-color: var(--color-border);
   backdrop-filter: var(--glass-blur);
 }
@@ -377,7 +375,7 @@ onMounted(load)
   color: var(--color-text);
 }
 .modal {
-  background: rgba(var(--color-surface-rgb), 0.78);
+  background: var(--color-raised);
   border: 1px solid var(--color-border);
   backdrop-filter: var(--glass-blur);
   box-shadow: var(--shadow-lift);

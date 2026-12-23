@@ -1180,7 +1180,6 @@ function stopResize() {
 
   <!-- 工作区 -->
   <div v-else class="node-panel-page" :class="{ dragging: isDragging }">
-    <div class="node-orb node-orb-2" />
 
     <!-- 顶部工具栏：返回 / 保存 -->
     <header class="node-toolbar">
@@ -1422,24 +1421,11 @@ function stopResize() {
   z-index: 200;
 }
 
-.node-orb {
-  position: fixed;
-  z-index: 0;
-  border-radius: 50%;
-  filter: blur(80px);
-  pointer-events: none;
-}
-
-.node-orb-2 {
-  right: 60px;
-  bottom: -100px;
-  width: 440px;
-  height: 440px;
-  background: radial-gradient(circle, rgba(var(--color-white-rgb), 0.07) 0%, transparent 70%);
-}
 
 /* ── 工具栏 ── */
 .node-toolbar {
+  background: var(--color-surface-base);
+  border-bottom: 1px solid var(--color-border);
   position: relative;
   z-index: 2;
   flex-shrink: 0;

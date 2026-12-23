@@ -4,6 +4,7 @@ defineProps<{
   options: ReadonlyArray<{ value: string; label: string; width?: number; height?: number }>
   label: string
   disabled?: boolean
+  variant?: 'prominent' | 'tabs'
   showRatioShapes?: boolean
 }>()
 
@@ -20,7 +21,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="segmented-control" :class="{ 'ratio-control': showRatioShapes }" role="group" :aria-label="label">
+  <div class="segmented-control" :class="[variant, { 'ratio-control': showRatioShapes }]" role="group" :aria-label="label">
     <button
       v-for="option in options"
       :key="option.value"
@@ -54,8 +55,9 @@ const emit = defineEmits<{
   padding: 5px 4px;
   background: none;
   border: none;
-  color: var(--color-faint);
-  font-size: 11px;
+  color: var(--color-muted);
+  font-size: 12px;
+  border-radius: 6px;
   line-height: 1.2;
   white-space: nowrap;
   cursor: pointer;
@@ -85,10 +87,57 @@ const emit = defineEmits<{
 
 .ratio-shape.automatic { border-style: dashed; }
 
-.segmented-control button.active {
-  background: rgba(var(--color-white-rgb), 0.1);
+.segmented-control button:hover:not(:disabled, .active) {
+  background: var(--color-surface-soft);
   color: var(--color-text);
-  border-radius: 6px;
+}
+
+.segmented-control button.active {
+  background: var(--color-text-soft);
+  color: var(--color-bg);
+}
+
+.segmented-control.prominent {
+  width: min(320px, 100%);
+  height: 40px;
+  grid-template-columns: repeat(2, 1fr);
+  border: 0;
+  border-radius: 22px;
+  background: var(--color-track);
+}
+
+.prominent button {
+  color: var(--color-white);
+  border-radius: 20px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.prominent button.active {
+  background: var(--color-highlight);
+}
+
+.segmented-control.tabs {
+  display: flex;
+  padding: 0;
+  overflow: auto;
+  border: none;
+  background: transparent;
+  scrollbar-width: none;
+}
+
+.tabs button {
+  flex: none;
+  padding: 0 16px;
+  height: 36px;
+  font-size: 13px;
+  border-radius: 20px;
+  color: var(--color-text-soft);
+}
+
+.tabs button.active {
+  color: var(--color-white);
+  background: radial-gradient(ellipse 32px 38px at 100% 110%, var(--color-info), transparent), var(--color-raised);
 }
 
 .segmented-control button:disabled {
