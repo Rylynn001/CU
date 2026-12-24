@@ -13,7 +13,7 @@ const router = createRouter({
     { path: '/video', name: 'TextToVideo', component: () => import('../views/TextToVideo.vue') },
     { path: '/node-panel', name: 'NodePanel', component: () => import('../views/NodePanel.vue') },
     { path: '/canvas', name: 'Canvas', component: () => import('../views/Canvas.vue') },
-    { path: '/models', name: 'ModelManager', component: () => import('../views/ModelManager.vue') },
+    { path: '/models', redirect: '/' },
     { path: '/assets', name: 'Assets', component: () => import('../views/Assets.vue') },
     { path: '/gecko', name: 'Gecko', component: () => import('../views/Gecko.vue') },
     { path: '/drama', name: 'DramaList', component: () => import('../views/DramaList.vue') },

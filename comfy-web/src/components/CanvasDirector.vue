@@ -73,7 +73,7 @@ async function loadModels() {
   try {
     models.value = await getLanguageModels()
     modelId.value = models.value[0]?.id
-    if (!models.value.length) modelError.value = '暂无语言模型，请在模型管理中添加。'
+    if (!models.value.length) modelError.value = '暂无可用语言模型。'
   } catch { modelError.value = '模型列表加载失败。' }
 }
 

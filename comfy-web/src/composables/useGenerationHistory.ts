@@ -27,7 +27,6 @@ export function useGenerationHistory<T extends BaseGenerationRecord>(
 
   const historyDb = useHistoryDb()
   const searchQuery = ref('')
-  const expandedInputs = ref<Set<string>>(new Set())
 
   // 分页状态
   const dbPage = ref(1)
@@ -43,11 +42,6 @@ export function useGenerationHistory<T extends BaseGenerationRecord>(
     const q = searchQuery.value.trim().toLowerCase()
     return (records.value as T[]).filter(r => r.prompt.toLowerCase().includes(q))
   })
-
-  function toggleInputExpand(id: string) {
-    if (expandedInputs.value.has(id)) expandedInputs.value.delete(id)
-    else expandedInputs.value.add(id)
-  }
 
   async function deleteRecord(id: string) {
     const rec = (records.value as T[]).find(r => r.id === id)
@@ -117,9 +111,7 @@ export function useGenerationHistory<T extends BaseGenerationRecord>(
     records,
     saveRecords,
     searchQuery,
-    expandedInputs,
     filteredRecords,
-    toggleInputExpand,
     deleteRecord,
     clearAll,
     loadFromDb,

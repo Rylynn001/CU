@@ -4,6 +4,7 @@
   min-height: 100vh;
   position: relative;
   overflow: hidden;
+  background: var(--color-black);
   animation: page-enter 0.45s ease both;
 }
 
@@ -38,6 +39,7 @@
   overflow: hidden;
   gap: 14px;
   padding: 16px;
+  background: var(--color-black);
 }
 
 /* ── 左面板 ── */
@@ -165,7 +167,7 @@
   padding: 14px;
   border: 1px solid rgba(var(--color-white-rgb), 0.14);
   border-radius: 14px;
-  background: var(--color-raised);
+  background: var(--color-black);
 }
 .parameter-panel-heading {
   display: flex;
@@ -488,64 +490,20 @@
 
 /* ── 记录行 ── */
 .record-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.record-input-col {
-  width: 240px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 4px 0;
+  display: block;
 }
 .record-card-flex {
   flex: 1;
   min-width: 0;
 }
 
-.input-toggle-btn {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 6px 12px;
-  border-radius: var(--radius-sm);
-  background: rgba(var(--color-white-rgb), 0.045);
-  border: 1px solid var(--color-border);
-  color: var(--color-muted);
-  font-size: 12px;
-  cursor: pointer;
-  transition: background 0.2s, border-color 0.2s, color 0.2s;
-}
-.input-toggle-btn:hover {
-  background: rgba(var(--color-white-rgb), 0.08);
-  border-color: rgba(var(--color-white-rgb), 0.22);
-  color: var(--color-text);
-}
-.input-toggle-arrow {
-  display: inline-block;
-  transition: transform 0.2s;
-  font-size: 14px;
-}
-.input-toggle-arrow.open { transform: rotate(90deg); }
-
-.input-panel-thumb {
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  object-fit: cover;
-  object-position: center;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border);
-  display: block;
-  transition: transform 0.15s, border-color 0.15s;
-}
-img.input-panel-thumb { cursor: zoom-in; }
-.input-panel-thumb:hover {
-  transform: scale(1.03);
-  border-color: rgba(var(--color-white-rgb), 0.28);
-}
+.record-references { display: flex; flex-direction: column; gap: 6px; }
+.record-references-label { color: var(--color-muted); font-size: 11px; }
+.record-references-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.record-reference-thumb { position: relative; width: 72px; height: 54px; overflow: hidden; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface-base); cursor: zoom-in; }
+.record-reference-thumb img, .record-reference-thumb video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.record-reference-thumb span { position: absolute; right: 3px; bottom: 3px; left: 3px; overflow: hidden; color: var(--color-white); font-size: 9px; text-align: left; text-overflow: ellipsis; text-shadow: 0 1px 3px var(--color-black); white-space: nowrap; }
+.record-reference-thumb:focus-visible { outline: 2px solid var(--color-white); outline-offset: 2px; }
 
 /* ── 卡片内容 ── */
 .card-prompt {

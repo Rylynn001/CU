@@ -126,7 +126,6 @@ function closeProjectDetail() {
 
 type CollaborationTab = 'pending' | 'mine'
 const COLLABORATION_PAGE_SIZE = 50
-const COLLABORATION_POLL_INTERVAL = 30_000
 const collaborationTab = ref<CollaborationTab>('pending')
 const pendingAssets = ref<PendingAsset[]>([])
 const pendingTotal = ref(0)
@@ -136,7 +135,6 @@ const mySubmissionsTotal = ref(0)
 const rejectedSubmissionsTotal = ref(0)
 const mySubmissionsPage = ref(1)
 const collaborationLoading = ref(false)
-const collaborationRefreshing = ref(false)
 const collaborationLoadingMore = ref(false)
 const reviewingCollaborationKey = ref<string | null>(null)
 const collaborationReviewComments = ref<Record<string, string>>({})
@@ -148,64 +146,28 @@ const resubmitTarget = ref<MySubmission | null>(null)
 const resubmitting = ref(false)
 const pendingHasMore = computed(() => pendingAssets.value.length < pendingTotal.value)
 const mySubmissionsHasMore = computed(() => mySubmissions.value.length < mySubmissionsTotal.value)
-let collaborationPollTimer: number | undefined
 
-function mergeCollaborationFirstPage<T>(
-  current: T[], fresh: T[], keyOf: (item: T) => string | number, total: number
-) {
-  const freshKeys = new Set(fresh.map(keyOf))
-  return [...fresh, ...current.filter(item => !freshKeys.has(keyOf(item)))]
-    .slice(0, Math.min(total, Math.max(current.length, fresh.length)))
-}
-
-async function refreshCollaboration(silent = false, preserveLoaded = false) {
+async function loadCollaboration() {
   const user = getUser()
-  if (!user || collaborationRefreshing.value || collaborationLoadingMore.value) return
-  collaborationRefreshing.value = true
-  if (!silent) collaborationLoading.value = true
+  if (!user || collaborationLoading.value || collaborationLoadingMore.value) return
+  collaborationLoading.value = true
   try {
     const [pendingResult, submissionsResult] = await Promise.all([
       listPendingAssets(1, COLLABORATION_PAGE_SIZE),
       listMySubmissions(1, COLLABORATION_PAGE_SIZE),
     ])
-    if (preserveLoaded) {
-      pendingAssets.value = pendingPage.value === 1
-        ? pendingResult.assets
-        : mergeCollaborationFirstPage(
-          pendingAssets.value,
-          pendingResult.assets,
-          item => `${item.category_id}-${item.assets_id}`,
-          pendingResult.total,
-        )
-      mySubmissions.value = mySubmissionsPage.value === 1
-        ? submissionsResult.submissions
-        : mergeCollaborationFirstPage(
-          mySubmissions.value,
-          submissionsResult.submissions,
-          item => item.id,
-          submissionsResult.total,
-        )
-      pendingPage.value = Math.max(1, Math.ceil(pendingAssets.value.length / COLLABORATION_PAGE_SIZE))
-      mySubmissionsPage.value = Math.max(1, Math.ceil(mySubmissions.value.length / COLLABORATION_PAGE_SIZE))
-    } else {
-      pendingAssets.value = pendingResult.assets
-      pendingPage.value = 1
-      mySubmissions.value = submissionsResult.submissions
-      mySubmissionsPage.value = 1
-    }
+    pendingAssets.value = pendingResult.assets
+    pendingPage.value = 1
+    mySubmissions.value = submissionsResult.submissions
+    mySubmissionsPage.value = 1
     pendingTotal.value = pendingResult.total
     mySubmissionsTotal.value = submissionsResult.total
     rejectedSubmissionsTotal.value = submissionsResult.rejectedTotal
   } catch {
-    if (!silent) ElMessage.error('加载协作动态失败')
+    ElMessage.error('加载协作动态失败')
   } finally {
-    if (!silent) collaborationLoading.value = false
-    collaborationRefreshing.value = false
+    collaborationLoading.value = false
   }
-}
-
-function loadCollaboration() {
-  return refreshCollaboration(false, false)
 }
 
 function switchCollaborationTab(tab: CollaborationTab) {
@@ -215,7 +177,7 @@ function switchCollaborationTab(tab: CollaborationTab) {
 
 async function loadMoreCollaboration() {
   const user = getUser()
-  if (!user || collaborationRefreshing.value || collaborationLoadingMore.value) return
+  if (!user || collaborationLoading.value || collaborationLoadingMore.value) return
   const hasMore = collaborationTab.value === 'pending' ? pendingHasMore.value : mySubmissionsHasMore.value
   if (!hasMore) return
 
@@ -979,14 +941,10 @@ function reuseRecordParams() {
 onMounted(() => {
   loadAssets()
   loadCollaboration()
-  collaborationPollTimer = window.setInterval(() => {
-    if (!document.hidden) refreshCollaboration(true, true)
-  }, COLLABORATION_POLL_INTERVAL)
   window.addEventListener('click', closeContextMenu)
   window.addEventListener('asset-favorite-changed', handleFavoriteChanged)
 })
 onUnmounted(() => {
-  if (collaborationPollTimer !== undefined) window.clearInterval(collaborationPollTimer)
   window.removeEventListener('click', closeContextMenu)
   window.removeEventListener('asset-favorite-changed', handleFavoriteChanged)
 })

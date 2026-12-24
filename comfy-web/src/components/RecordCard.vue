@@ -84,6 +84,9 @@ function formatTime(ts: number): string {
         <!-- prompt slot -->
         <slot name="prompt" />
 
+        <!-- 输入参考素材 -->
+        <slot name="references" />
+
         <!-- 生成中 -->
         <div v-if="record.status === 'generating'" class="card-generating">
           <div class="breath-ring" />

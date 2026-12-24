@@ -116,7 +116,7 @@ onMounted(() => {
 <template>
   <div class="gecko-page">
     <div class="header">
-      <h2 class="title">Gecko 当前任务</h2>
+      <h2 class="title">Gecko</h2>
       <button class="refresh-btn" @click="loadTasks(currentPage)" :disabled="tasksLoading">
         {{ tasksLoading ? '加载中...' : '刷新' }}
       </button>

@@ -12,7 +12,7 @@ interface BaseRecord {
 </script>
 
 <script setup lang="ts" generic="T extends BaseRecord">
-// 历史记录面板：搜索框 + 记录行（参考图/参考素材展开）+ RecordCard + 分页
+// 历史记录面板：搜索框 + RecordCard + 分页
 // 图片页和视频页共用，结果区域（图片网格 / 视频播放器）通过 #result 插槽由父组件决定
 import { ref, onMounted, onUnmounted } from 'vue'
 import RecordCard from './RecordCard.vue'
@@ -22,7 +22,6 @@ const props = withDefaults(defineProps<{
   totalCount: number
   referenceLabel?: string
   searchQuery: string
-  expandedInputs: Set<string>
   dbPageSize: 30 | 50 | 100
   hasMoreInDb: boolean
   loadingMore: boolean
@@ -38,8 +37,8 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   (e: 'update:searchQuery', v: string): void
   (e: 'update:dbPageSize', v: 30 | 50 | 100): void
-  (e: 'toggle-input-expand', id: string): void
   (e: 'preview-image', url: string): void
+  (e: 'preview-media', url: string, type: string): void
   (e: 'delete', id: string): void
   (e: 'retry', record: any): void
   (e: 'edit', id: string): void
@@ -91,26 +90,6 @@ onUnmounted(() => {
         v-for="rec in records" :key="rec.id" class="record-row" :data-record-id="rec.id"
         :class="{ 'editing': showRecordEditor && editingRecordId === rec.id, 'record-located': locatedRecordId === rec.id }"
       >
-        <!-- 左侧参考图/参考素材 -->
-        <div class="record-input-col">
-          <template v-if="hasReference(rec)">
-            <button class="input-toggle-btn" @click="emit('toggle-input-expand', rec.id)">
-              {{ referenceLabel }}
-              <span class="input-toggle-arrow" :class="{ open: expandedInputs.has(rec.id) }">›</span>
-            </button>
-            <template v-if="expandedInputs.has(rec.id)">
-              <template v-if="rec.inputAssetUrls && rec.inputAssetUrls.length">
-                <template v-for="(a, i) in rec.inputAssetUrls" :key="'a' + i">
-                  <video v-if="a.type === 'video'" :src="a.url" class="input-panel-thumb" controls />
-                  <img v-else :src="a.url" class="input-panel-thumb" @click="emit('preview-image', a.url)" loading="lazy" />
-                </template>
-              </template>
-              <template v-else-if="rec.inputPreviews && rec.inputPreviews.length">
-                <img v-for="(p, i) in rec.inputPreviews" :key="i" :src="p" class="input-panel-thumb" @click="emit('preview-image', p)" loading="lazy" />
-              </template>
-            </template>
-          </template>
-        </div>
         <!-- 右侧卡片 -->
         <RecordCard
           class="record-card-flex" :record="rec as any"
@@ -120,6 +99,24 @@ onUnmounted(() => {
           @edit="emit('edit', $event)"
         >
           <template #prompt><slot name="prompt" :record="rec" /></template>
+          <template #references>
+            <div v-if="hasReference(rec)" class="record-references">
+              <span class="record-references-label">{{ referenceLabel }}</span>
+              <div class="record-references-list">
+                <template v-if="rec.inputAssetUrls?.length">
+                  <button v-for="(asset, index) in rec.inputAssetUrls" :key="`asset-${index}`" type="button" class="record-reference-thumb" :aria-label="`查看${referenceLabel}${index + 1}`" @click="emit('preview-media', asset.url, asset.type)">
+                    <video v-if="asset.type === 'video'" :src="asset.url" muted preload="metadata" />
+                    <img v-else :src="asset.url" loading="lazy" />
+                    <span>{{ asset.type === 'video' ? '视频' : '图片' }}{{ index + 1 }}</span>
+                  </button>
+                </template>
+                <button v-else v-for="(url, index) in rec.inputPreviews" :key="`preview-${index}`" type="button" class="record-reference-thumb" :aria-label="`查看${referenceLabel}${index + 1}`" @click="emit('preview-image', url)">
+                  <img :src="url" loading="lazy" />
+                  <span>图片{{ index + 1 }}</span>
+                </button>
+              </div>
+            </div>
+          </template>
           <template #progress><slot name="progress" :record="rec" /></template>
           <template #result><slot name="result" :record="rec" /></template>
         </RecordCard>

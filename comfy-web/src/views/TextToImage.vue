@@ -126,16 +126,14 @@ interface GenerationRecord {
 // records - 所有历史记录（响应式数组）
 // saveRecords - 将 records 持久化到 localStorage
 // searchQuery - 搜索关键词
-// expandedInputs - 记录哪些条目展开了参考图
 // filteredRecords - 按 searchQuery 过滤后的记录列表
-// toggleInputExpand - 切换某条记录的参考图展开状态
 // deleteRecord - 删除某条记录
 // clearAll - 清空所有记录
 // loadFromDb - 从后端数据库加载历史记录
 // markStaleRecords - 将本地 generating 状态的记录标记为待轮询
 const {
-  records, saveRecords, searchQuery, expandedInputs, filteredRecords,
-  toggleInputExpand, deleteRecord, clearAll, loadFromDb, loadMoreFromDb,
+  records, saveRecords, searchQuery, filteredRecords,
+  deleteRecord, clearAll, loadFromDb, loadMoreFromDb,
   hasMoreInDb, dbPageSize, markStaleRecords,
 } = useGenerationHistory<GenerationRecord>(
   'generation_history',
@@ -527,7 +525,7 @@ async function handleGenerate() {
   const inputPreviews = inputImages.value.map(img => img.preview)
 
   if (modelSource.value === 'api') {
-    if (!apiModel.value) { errorMsg.value = '请先在模型管理中添加 API 模型'; return }
+    if (!apiModel.value) { errorMsg.value = '当前没有可用的 API 模型'; return }
     if (isImg2Img.value && inputImages.value.length === 0) {
       errorMsg.value = '请先上传或选择参考图片'; return
     }
@@ -901,11 +899,7 @@ onUnmounted(() => {
               <ElOption v-for="m in apiModels" :key="m.id" :label="m.description" :value="m.id" />
             </ElSelect>
           </div>
-          <div v-else-if="modelSource === 'api'" class="api-tip">
-            <span>请先在</span>
-            <router-link to="/models" class="api-tip-link">模型管理</router-link>
-            <span>中添加 API 模型</span>
-          </div>
+          <div v-else-if="modelSource === 'api'" class="api-tip">当前没有可用的 API 模型</div>
           <div v-else class="api-tip">
             <span>本地图片生成暂未实现</span>
           </div>
@@ -1219,14 +1213,12 @@ onUnmounted(() => {
           :total-count="records.length"
           reference-label="参考图"
           v-model:search-query="searchQuery"
-          :expanded-inputs="expandedInputs"
           v-model:db-page-size="dbPageSize"
           :has-more-in-db="hasMoreInDb"
           :loading-more="loadingMore"
           :editing-record-id="editingRecordId"
           :show-record-editor="showRecordEditor"
           :located-record-id="locatedRecordId"
-          @toggle-input-expand="toggleInputExpand"
           @preview-image="(url) => previewImage(url)"
           @delete="deleteRecord"
           @retry="(r) => retryRecord(r as any)"
@@ -1588,14 +1580,13 @@ onUnmounted(() => {
 }
 
 /* 图片结果 */
-.card-images { display: flex; flex-wrap: wrap; gap: 12px; }
+.card-images { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px; }
 .card-image-wrap {
   position: relative;
-  max-width: calc(50% - 6px); flex-shrink: 0;
+  min-width: 0;
 }
-.card-images:has(.card-image-wrap:only-child) .card-image-wrap { max-width: 480px; }
 .card-image {
-  width: 100%; max-height: 400px;
+  width: 100%; max-height: 600px;
   border-radius: 12px; box-shadow: 0 4px 24px rgba(var(--color-black-rgb), 0.4);
   display: block; object-fit: contain; cursor: pointer;
 }

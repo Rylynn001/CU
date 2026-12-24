@@ -46,6 +46,11 @@ onBeforeUnmount(stopCanvasTaskMonitor)
   position: relative;
   min-height: 100vh;
   margin-left: var(--nav-width);
+  transition: margin-left 240ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-shell > .main-content { transition: none; }
 }
 
 @media (max-width: 760px) {

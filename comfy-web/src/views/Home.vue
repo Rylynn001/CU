@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Activity, ArrowUp, Boxes, FolderClosed, Frame, Search, Sparkle } from '@lucide/vue'
+import { Activity, ArrowUp, AtSign, FolderClosed, Frame, Plus, Search, SlidersHorizontal, Sparkle, WandSparkles } from '@lucide/vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import { getCurrentUserName } from '../utils/user'
 import type { CanvasSummary } from '../api/apiService'
@@ -13,7 +13,7 @@ const userName = getCurrentUserName() || '个人空间'
 const modes = [{ value: 'generate', label: '生成' }, { value: 'canvas', label: '画布' }]
 const mode = ref('canvas')
 const prompt = ref('')
-const input = ref<HTMLInputElement>()
+const input = ref<HTMLTextAreaElement>()
 const category = ref('精选')
 const search = ref('')
 const tools = [
@@ -23,8 +23,7 @@ const tools = [
   { title: '视频生成', desc: '让画面动起来', path: '/video', cover: 'dance' },
   { title: '我的资产', desc: '查看和复用作品', path: '/assets', cover: 'edit' },
   { title: '图片生成', desc: '描绘人物与场景', path: '/image', cover: 'face' },
-  { title: '模型管理', desc: '查看可用模型', path: '/models', cover: 'lantern' },
-  { title: '任务中心', desc: '查看任务进度', path: '/gecko', cover: 'rider' },
+  { title: 'Gecko', desc: '查看任务进度', path: '/gecko', cover: 'rider' },
 ]
 const generators = [
   { path: '/image', label: '文生图', cover: 'opera', tab: 'txt2img' },
@@ -62,8 +61,7 @@ function useIdea(text: string) {
 <template>
   <main class="home studio-backdrop">
     <header class="shortcuts">
-      <RouterLink to="/models"><Boxes :size="15" />模型管理</RouterLink>
-      <RouterLink to="/gecko"><Activity :size="15" />任务中心</RouterLink>
+      <RouterLink to="/gecko"><Activity :size="15" />Gecko</RouterLink>
       <RouterLink to="/assets"><FolderClosed :size="15" />我的资产</RouterLink>
       <RouterLink to="/assets" class="user"><span>{{ userName }}</span><b>{{ userName.charAt(0) }}</b></RouterLink>
     </header>
@@ -87,8 +85,19 @@ function useIdea(text: string) {
         </button>
       </div>
       <form class="composer" @submit.prevent="prompt.trim() && openEditor(mode === 'canvas' ? '/canvas' : '/image', mode === 'canvas' ? '' : 'txt2img')">
-        <input ref="input" v-model="prompt" aria-label="创作想法" :placeholder="mode === 'canvas' ? '输入想法或剧本，前往画布和 AI 一起创作' : '描述想要的画面，前往图片生成，或点击上方卡片选择创作方式'" />
-        <button :disabled="!prompt.trim()" :title="mode === 'canvas' ? '带入画布' : '带入图片生成'"><ArrowUp :size="18" /></button>
+        <textarea ref="input" v-model="prompt" aria-label="创作想法" :placeholder="mode === 'canvas' ? '输入想法或剧本，支持 / 使用技能，@ 添加主体，和 AI 一起创作' : '描述想要的画面，前往图片生成，或点击上方卡片选择创作方式'" />
+        <div class="composer-footer">
+          <div class="composer-tools" aria-label="创作工具">
+            <button type="button" title="聚焦输入框" aria-label="聚焦输入框" @click="input?.focus()"><Plus :size="18" /></button>
+            <span><SlidersHorizontal :size="15" />创作设置</span>
+            <span><WandSparkles :size="15" />技能</span>
+            <span><AtSign :size="15" />@</span>
+          </div>
+          <div class="composer-actions">
+            <button type="button" class="mode-button" @click="mode = mode === 'canvas' ? 'generate' : 'canvas'">{{ mode === 'canvas' ? '自动模式' : '生成模式' }}<span aria-hidden="true">⌄</span></button>
+            <button class="composer-submit" :disabled="!prompt.trim()" :title="mode === 'canvas' ? '带入画布' : '带入图片生成'"><ArrowUp :size="18" /></button>
+          </div>
+        </div>
       </form>
     </section>
 
@@ -185,8 +194,10 @@ h1 { margin-bottom: 20px; font-size: 30px; line-height: 42px; font-weight: 700; 
   box-shadow: inset 0 0 0 1px var(--color-surface-soft);
 }
 .tile.new {
-  background: radial-gradient(circle, var(--color-border) 1px, transparent 1px) center / 22px 22px,
-    linear-gradient(var(--color-surface-base), var(--color-raised));
+  background-color: var(--color-raised);
+  background-image: radial-gradient(circle, var(--color-border) 1px, transparent 1px);
+  background-position: center;
+  background-size: 22px 22px;
   gap: 6px;
   font-size: 12px;
 }
@@ -222,17 +233,50 @@ h1 { margin-bottom: 20px; font-size: 30px; line-height: 42px; font-weight: 700; 
   font-size: 13px;
 }
 .composer {
-  width: min(1000px, 93%);
-  height: 70px;
-  gap: 12px;
-  padding: 0 15px;
-  background: linear-gradient(var(--color-surface-base), var(--color-raised));
-  border: 1px solid var(--color-surface-soft);
+  width: min(1200px, calc(100% - 32px));
+  min-height: 158px;
+  gap: 8px;
+  padding: 18px 20px 12px;
+  background: var(--color-raised);
+  border: 1px solid var(--color-border);
   border-radius: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
 }
 .composer:focus-within, .filters label:focus-within { border-color: var(--color-border-strong); }
-.composer input { height: 100%; }
-.composer button {
+.composer textarea {
+  width: 100%;
+  min-height: 78px;
+  flex: 1;
+  resize: none;
+  color: var(--color-text);
+  line-height: 1.55;
+}
+.composer textarea::placeholder { color: var(--color-faint); }
+.composer-footer, .composer-tools, .composer-actions, .composer-tools span, .composer-tools button, .mode-button {
+  display: flex;
+  align-items: center;
+}
+.composer-footer { justify-content: space-between; gap: 16px; }
+.composer-tools { gap: 18px; color: var(--color-muted); }
+.composer-tools span { gap: 5px; font-size: 12px; white-space: nowrap; }
+.composer-tools button {
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: var(--color-text-soft);
+}
+.composer-tools button:hover, .mode-button:hover { background: var(--color-selected); }
+.composer-actions { gap: 10px; }
+.mode-button {
+  gap: 5px;
+  color: var(--color-text-soft);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.composer-submit {
   justify-content: center;
   width: 32px;
   height: 32px;
@@ -240,7 +284,7 @@ h1 { margin-bottom: 20px; font-size: 30px; line-height: 42px; font-weight: 700; 
   background: var(--color-white);
   color: var(--color-bg);
 }
-.composer button:disabled { background: var(--color-track); color: var(--color-faint); cursor: default; }
+.composer-submit:disabled { background: var(--color-track); color: var(--color-faint); cursor: default; }
 .studios { display: grid; grid-template-columns: min(23%, 360px) minmax(0, 1fr); gap: 18px; }
 .feature {
   display: flex;
@@ -292,7 +336,7 @@ h2 { margin: 20px 0 18px 15px; }
 @media (max-width: 900px) {
   .hero { margin-bottom: 28px; }
   .launchers { margin: 26px 0 22px; }
-  .composer { width: 100%; height: 58px; }
+  .composer { width: 100%; min-height: 142px; }
   .studios { display: block; }
   .feature { min-height: 160px; margin-bottom: 8px; }
   .feature img { object-position: center 32%; }
@@ -309,7 +353,9 @@ h2 { margin: 20px 0 18px 15px; }
   .launchers { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 20px 0 14px; }
   .tile { border-radius: 11px; }
   .tile strong, .gallery span { left: 8px; bottom: 5px; font-size: 12px; }
-  .composer { padding-inline: 10px; font-size: 13px; border-radius: 14px; }
+  .composer { padding: 14px 12px 10px; font-size: 13px; border-radius: 14px; }
+  .composer-tools { gap: 10px; }
+  .composer-tools span { font-size: 11px; }
   .feature { min-height: 140px; }
   #inspiration { margin-top: 24px; }
   .gallery button { aspect-ratio: 1.4; }

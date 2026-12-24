@@ -4,7 +4,7 @@ import { useMediaQuery } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { PanelLeft, Sparkle, Compass, Frame, FolderClosed, Image, Video, Clapperboard,
-  Boxes, Activity, LogOut, PanelsTopLeft, Plus } from '@lucide/vue'
+  Activity, LogOut, PanelsTopLeft, Plus } from '@lucide/vue'
 import { getCurrentUserName } from '../utils/user'
 import type { CanvasSummary } from '../api/apiService'
 
@@ -30,8 +30,7 @@ const groups = [
     { path: '/node-panel', icon: PanelsTopLeft, label: '节点面板' },
   ],
   [
-    { path: '/models', icon: Boxes, label: '模型管理' },
-    { path: '/gecko', icon: Activity, label: '任务中心' },
+    { path: '/gecko', icon: Activity, label: 'Gecko' },
   ],
 ]
 
@@ -72,8 +71,7 @@ async function handleLogout() {
   <nav class="side-nav" :class="{ collapsed: compact }" aria-label="主导航">
     <div class="brand">
       <RouterLink v-if="!compact" to="/" aria-label="若晴首页" @click="closeMobileNav">
-        <Sparkle class="brand-mark" :size="19" fill="currentColor" />
-        <span>若晴AI</span>
+        <img class="brand-logo" src="/logo.svg" alt="若晴AI" />
       </RouterLink>
       <button :aria-expanded="!compact" :title="compact ? '展开导航' : '收起导航'" @click="compact = !compact">
         <PanelLeft :size="16" />
@@ -116,15 +114,15 @@ async function handleLogout() {
   display: flex;
   flex-direction: column;
   font-size: 14px;
+  transition: width 240ms cubic-bezier(0.2, 0, 0, 1), padding 240ms cubic-bezier(0.2, 0, 0, 1);
 }
 .brand, .item, .brand button, .avatar {
   display: flex;
   align-items: center;
 }
 .brand { justify-content: space-between; min-height: 70px; padding-left: 7px; }
-.brand img { width: 124px; }
-.brand > a { display: inline-flex; align-items: center; gap: 7px; color: var(--color-white); font-size: 19px; font-weight: 700; letter-spacing: .02em; }
-.brand-mark { color: var(--color-info); }
+.brand > a { display: inline-flex; align-items: center; color: var(--color-white); }
+.brand-logo { width: 124px; height: auto; display: block; }
 .brand button { justify-content: center; width: 30px; height: 32px; color: var(--color-muted); }
 .nav-scroll { overflow-y: auto; scrollbar-width: thin; flex: 1; }
 .group-links, section { display: grid; gap: 4px; padding: 10px 0; border-top: 1px solid var(--color-surface-soft); }
@@ -138,6 +136,7 @@ async function handleLogout() {
   color: var(--color-text);
   text-decoration: none;
   min-width: 0;
+  transition: padding 240ms cubic-bezier(0.2, 0, 0, 1), gap 240ms cubic-bezier(0.2, 0, 0, 1), background-color 160ms ease, color 160ms ease;
 }
 .item svg, .avatar, .account { flex-shrink: 0; }
 .item span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -152,6 +151,9 @@ section .item { font-size: 13px; }
 .collapsed { padding-inline: 7px; }
 .collapsed .brand, .collapsed .item { justify-content: center; padding: 0; }
 .nav-overlay { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .side-nav, .item { transition: none; }
+}
 @media (max-width: 760px) {
   .nav-overlay { display: block; position: fixed; inset: 0; background: rgba(var(--color-black-rgb), .55); z-index: 99; }
   .brand { min-height: 54px; }

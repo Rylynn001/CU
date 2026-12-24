@@ -68,8 +68,8 @@ interface VideoRecord {
 
 // ── 历史记录 ──
 const {
-  records, saveRecords, searchQuery, expandedInputs, filteredRecords,
-  toggleInputExpand, deleteRecord, clearAll, loadFromDb, loadMoreFromDb,
+  records, saveRecords, searchQuery, filteredRecords,
+  deleteRecord, clearAll, loadFromDb, loadMoreFromDb,
   hasMoreInDb, dbPageSize, markStaleRecords,
 } = useGenerationHistory<VideoRecord>('video_generation_history', 'video',
   (r) => ({
@@ -459,7 +459,7 @@ async function handleGenerate() {
   generating.value = true
 
   if (modelSource.value === 'api') {
-    if (!apiModel.value) { errorMsg.value = '请先在模型管理中添加视频模型'; generating.value = false; return }
+    if (!apiModel.value) { errorMsg.value = '当前没有可用的视频 API 模型'; generating.value = false; return }
     // 图生视频模式必须有输入素材
     if (activeTab.value === 'img2video' && inputFiles.value.length === 0 && selectedAssetIds.value.length === 0) {
       errorMsg.value = '请上传图片、视频，或从资产中选择'; generating.value = false; return
@@ -798,11 +798,7 @@ onUnmounted(() => {
               <ElOption v-for="m in apiModels" :key="m.id" :label="m.description" :value="m.id" />
             </ElSelect>
           </div>
-          <div v-else-if="modelSource === 'api'" class="api-tip">
-            <span>请先在</span>
-            <router-link to="/models" class="api-tip-link">模型管理</router-link>
-            <span>中添加视频模型</span>
-          </div>
+          <div v-else-if="modelSource === 'api'" class="api-tip">当前没有可用的视频 API 模型</div>
           <div v-else class="api-tip">
             <span>本地视频生成暂未实现</span>
           </div>
@@ -1046,14 +1042,13 @@ onUnmounted(() => {
           :total-count="records.length"
           reference-label="参考素材"
           v-model:search-query="searchQuery"
-          :expanded-inputs="expandedInputs"
           v-model:db-page-size="dbPageSize"
           :has-more-in-db="hasMoreInDb"
           :loading-more="loadingMore"
           :show-edit-button="false"
           :located-record-id="locatedRecordId"
-          @toggle-input-expand="toggleInputExpand"
           @preview-image="(url) => previewImage(url)"
+          @preview-media="(url, type) => type === 'video' ? openVideo(url) : previewImage(url)"
           @delete="deleteRecord"
           @retry="(r) => retryRecord(r as any)"
           @edit="handleRecordEdit"
@@ -1285,12 +1280,11 @@ onUnmounted(() => {
 
 /* 视频结果 */
 .card-video {
-  position: relative; border-radius: 12px; overflow: hidden; background: var(--color-black);
-  display: inline-block;
+  position: relative; width: min(100%, 900px); border-radius: 12px; overflow: hidden; background: var(--color-black);
 }
 
 .video-player {
-  width: 100%; max-width: 560px; height: 280px;
+  width: 100%; height: auto; aspect-ratio: 16 / 9;
   display: block; border-radius: 10px;
   object-fit: contain;
   pointer-events: none;
@@ -1355,8 +1349,6 @@ onUnmounted(() => {
   transform: scale(1.1);
 }
 
-.record-row { align-items: center; }
-.record-input-col { width: 240px; }
 
 .record-row.record-located {
   border-radius: 16px;
