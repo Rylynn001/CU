@@ -96,7 +96,7 @@ function keydown(event: KeyboardEvent) {
 .reference-item:hover, .reference-item:focus-visible { border-color: var(--color-primary); }
 .reference-item:disabled { opacity: .5; cursor: default; }
 .reference-prompt { position: relative; }
-.reference-picker { position: absolute; bottom: calc(100% + 4px); left: 0; right: 0; z-index: 30; max-height: 220px; overflow: auto; padding: 4px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface-base); box-shadow: var(--shadow-soft); }
+.reference-picker { position: absolute; bottom: calc(100% + 4px); left: 0; right: 0; z-index: 30; max-height: 220px; overflow: auto; padding: 4px; border: 0; border-radius: 8px; background: var(--color-surface-base); box-shadow: var(--shadow-soft); }
 .reference-picker button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px; border: 0; border-radius: 4px; background: transparent; color: var(--color-text); text-align: left; cursor: pointer; }
 .reference-picker button.active, .reference-picker button:hover { background: var(--color-surface-soft); }
 .reference-picker img, .reference-picker video { width: 36px; height: 32px; object-fit: cover; border-radius: 4px; pointer-events: none; }

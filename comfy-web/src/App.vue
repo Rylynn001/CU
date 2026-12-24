@@ -10,24 +10,26 @@ const hideSideNav = computed(() => ['/login', '/node-panel', '/canvas'].includes
 const compact = ref(false)
 const recent = ref<CanvasSummary[]>([])
 
-watch(() => route.path, async path => {
+async function refreshRecent() {
+  if (!localStorage.getItem('token')) return
+  const boards = await listCanvases().catch(() => [])
+  if (!hideSideNav.value) recent.value = boards.sort((a, b) => b.updated_at - a.updated_at).slice(0, 5)
+}
+
+watch(() => route.path, path => {
   if (path === '/login' || !localStorage.getItem('token')) {
     stopCanvasTaskMonitor()
     recent.value = []
     return
   }
   startCanvasTaskMonitor()
-  if (path === '/') {
-    const boards = await listCanvases().catch(() => [])
-    if (route.path === '/') recent.value = boards.sort((a, b) => b.updated_at - a.updated_at).slice(0, 5)
-  }
 }, { immediate: true })
 onBeforeUnmount(stopCanvasTaskMonitor)
 </script>
 
 <template>
   <div class="workspace-shell" :class="{ compact, standalone: hideSideNav }">
-    <SideNav v-if="!hideSideNav" v-model:compact="compact" :recent="recent" />
+    <SideNav v-if="!hideSideNav" v-model:compact="compact" :recent="recent" @vue:mounted="refreshRecent" @boards-changed="refreshRecent" />
     <div class="main-content">
       <RouterView v-slot="{ Component, route }">
         <KeepAlive :include="['TextToImage', 'TextToVideo']">
@@ -55,6 +57,6 @@ onBeforeUnmount(stopCanvasTaskMonitor)
 
 @media (max-width: 760px) {
   .workspace-shell:not(.standalone) > .main-content { margin-left: 52px; }
-  .workspace-shell.compact { --nav-width: 52px; }
+  .workspace-shell.compact:not(.standalone) { --nav-width: 52px; }
 }
 </style>

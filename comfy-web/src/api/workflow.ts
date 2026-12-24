@@ -80,6 +80,12 @@ export interface LanguageModel {
 
 export interface ChatSkill { id: string; name: string; description: string }
 
+export const DEFAULT_CHAT_SKILLS: ChatSkill[] = [
+  { id: 'gpt-image-2-style-library', name: '图片提示词', description: '优化图片生成提示词' },
+  { id: 'seedance-prompt', name: '视频提示词', description: '优化视频生成提示词' },
+  { id: 'image-prompt-reverse', name: '图片提示词反推', description: '根据参考图片反推提示词' },
+]
+
 export async function getChatSkills(): Promise<ChatSkill[]> {
   const res = await authFetch('/api/api-proxy/workflow/skills')
   if (!res.ok) throw new Error('技能列表加载失败，请重试')

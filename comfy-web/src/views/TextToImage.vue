@@ -174,7 +174,7 @@ const maxReferenceImages = computed(() => selectedApiModel.value?.parameters?.re
 const showAdvancedApi = ref(false)
 function fieldOptions(field: (typeof apiParameterFields.value)[number]) {
   if (field.key === 'aspect_ratio') return IMAGE_ASPECT_RATIOS
-  return (field.options || []).map(option => ({ value: String(option), label: String(option) }))
+  return (field.options || []).map(value => ({ value, label: String(value) }))
 }
 function resetApiParameters() {
   showAdvancedApi.value = false
@@ -1006,7 +1006,7 @@ onUnmounted(() => {
               <div v-for="field in apiParameterFields.slice(0, 3)" :key="field.key" class="api-parameter">
                 <span class="parameter-label">{{ field.label }}</span>
                 <SegmentedControl
-                  v-if="field.type === 'select' && (field.key === 'aspect_ratio' || (field.options?.length || 0) <= 5)"
+                  v-if="field.type === 'select'"
                   :model-value="String(apiParameters[field.key] ?? '')"
                   :options="fieldOptions(field)"
                   :label="field.label"
@@ -1014,9 +1014,6 @@ onUnmounted(() => {
                   class="parameter-control"
                   @update:model-value="apiParameters[field.key] = $event"
                 />
-                <ElSelect v-else-if="field.type === 'select'" v-model="apiParameters[field.key]" class="row-select parameter-control">
-                  <ElOption v-for="option in field.options || []" :key="String(option)" :label="String(option)" :value="option" />
-                </ElSelect>
                 <input v-else-if="field.type === 'number'" v-model.number="apiParameters[field.key]" class="parameter-number parameter-control" type="number"
                   :min="field.min" :max="field.max" :step="field.step || 1" />
                 <label v-else-if="field.type === 'boolean'" class="parameter-switch parameter-control"><input v-model="apiParameters[field.key]" type="checkbox" /><span>启用</span></label>
@@ -1032,7 +1029,7 @@ onUnmounted(() => {
                 <div v-for="field in apiParameterFields.slice(3)" :key="field.key" class="api-parameter">
                   <span class="parameter-label">{{ field.label }}</span>
                   <SegmentedControl
-                    v-if="field.type === 'select' && (field.key === 'aspect_ratio' || (field.options?.length || 0) <= 5)"
+                    v-if="field.type === 'select'"
                     :model-value="String(apiParameters[field.key] ?? '')"
                     :options="fieldOptions(field)"
                     :label="field.label"
@@ -1040,9 +1037,6 @@ onUnmounted(() => {
                     class="parameter-control"
                     @update:model-value="apiParameters[field.key] = $event"
                   />
-                  <ElSelect v-else-if="field.type === 'select'" v-model="apiParameters[field.key]" class="row-select parameter-control">
-                    <ElOption v-for="option in field.options || []" :key="String(option)" :label="String(option)" :value="option" />
-                  </ElSelect>
                   <input v-else-if="field.type === 'number'" v-model.number="apiParameters[field.key]" class="parameter-number parameter-control" type="number" :min="field.min" :max="field.max" :step="field.step || 1" />
                   <label v-else-if="field.type === 'boolean'" class="parameter-switch parameter-control"><input v-model="apiParameters[field.key]" type="checkbox" /><span>启用</span></label>
                   <input v-else v-model="apiParameters[field.key]" class="parameter-text parameter-control" type="text" />

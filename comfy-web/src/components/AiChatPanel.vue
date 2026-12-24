@@ -116,6 +116,7 @@ const generationDialogError = ref('')
 const pendingGenerationPrompt = ref('')
 const messagesEl = ref<HTMLElement>()
 const composer = ref<InstanceType<typeof AiChatComposer>>()
+const studioPrompt = globalThis.history?.state?.studioPrompt
 type CanvasDialog = { type: 'create'; submission?: ChatSubmitData } | { type: 'rename' | 'delete'; board: CanvasSummary }
 const canvasDialog = ref<CanvasDialog>()
 const canvasName = ref('')
@@ -602,9 +603,7 @@ watch(() => props.modelValue, (open) => {
 })
 
 onMounted(async () => {
-  if (props.homeMode && window.history.state?.studioPrompt) {
-    composer.value?.setPrompt(window.history.state.studioPrompt)
-  }
+  if (props.homeMode && studioPrompt) composer.value?.setPrompt(studioPrompt)
   void loadLanguageModels()
   void loadSkills()
   loadingSession.value = true
@@ -635,7 +634,7 @@ watch(() => [props.canvasId, props.homeMode] as const, async ([canvasId, homeMod
 
 
 onUnmounted(() => { stopProcessing(); if (taskPoller) clearInterval(taskPoller) })
-defineExpose({ startPromptOptimization, openCreateCanvasDialog, setPrompt: (text: string) => composer.value?.setPrompt(text) })
+defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog, setPrompt: (text: string) => composer.value?.setPrompt(text) })
 </script>
 
 <template>
@@ -659,7 +658,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, setPrompt: (text
     </header>
 
     <section v-if="homeMode" class="canvas-home-intro" aria-labelledby="canvas-home-title">
-      <h1 id="canvas-home-title">若晴画布</h1>
+      <h1 id="canvas-home-title">全部画布</h1>
       <CanvasFrames class="home-frames" />
     </section>
 
@@ -751,6 +750,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, setPrompt: (text
       </div>
       <input ref="uploadInput" class="ai-upload-input" type="file" accept="image/*" @change="uploadAsset" />
       <AiChatComposer
+        v-if="!homeMode || studioPrompt"
         ref="composer"
         :key="homeMode ? 'home' : canvasId"
         :models="availableModels"
@@ -788,6 +788,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, setPrompt: (text
         </div>
         <p v-if="homeError" role="alert" class="task-error">{{ homeError }}</p>
         <p v-else-if="homeLoading" class="canvas-library-empty">正在加载画布…</p>
+        <p v-else-if="!boards?.length" class="canvas-library-empty">还没有画布，点击下方「新建画布」开始创作。</p>
         <div class="canvas-library-grid">
           <button type="button" class="canvas-library-card canvas-library-create" :disabled="isProcessing || loadingSession || homeLoading" @click="emit('create-canvas')">
             <span class="canvas-library-icon"><PlusIcon :size="16" /></span>
@@ -797,7 +798,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, setPrompt: (text
           <div v-for="board in boards" :key="board.id" class="canvas-library-card">
             <button type="button" class="canvas-library-main" :disabled="isProcessing || loadingSession || homeLoading" @click="emit('open-canvas', board.id)">
               <span class="canvas-library-icon"><PanelsTopLeft :size="18" /></span>
-              <span class="canvas-library-name">{{ board.name }}</span>
+              <span class="canvas-library-name" :title="board.name">{{ board.name }}</span>
               <span class="canvas-library-date">{{ formatTime(new Date(board.updated_at).toISOString()) }}更新</span>
             </button>
             <DropdownMenu>
@@ -888,10 +889,10 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, setPrompt: (text
       <DialogContent class="ai-elements canvas-dialog">
         <DialogHeader>
           <DialogTitle>{{ canvasDialog?.type === 'create' ? '新建画布' : canvasDialog?.type === 'rename' ? '重命名画布' : '删除画布' }}</DialogTitle>
-          <DialogDescription v-if="canvasDialog?.type === 'delete'">确认删除「{{ canvasDialog.board.name }}」？画布会从首页移除，已生成的素材仍会保留。</DialogDescription>
+          <DialogDescription v-if="canvasDialog?.type === 'delete'">确定删除画布「{{ canvasDialog.board.name }}」吗？已生成的素材仍会保留。</DialogDescription>
           <DialogDescription v-else>给这个画布取一个容易识别的名称。</DialogDescription>
         </DialogHeader>
-        <Input v-if="canvasDialog?.type !== 'delete'" v-model="canvasName" :disabled="canvasDialogBusy" :maxlength="100" aria-label="画布名称" autofocus placeholder="例如：品牌海报方案" @keyup.enter="confirmCanvasDialog" />
+        <Input v-if="canvasDialog?.type !== 'delete'" v-model="canvasName" :disabled="canvasDialogBusy" :maxlength="100" aria-label="画布名称" autofocus placeholder="例如：品牌海报方案" @keydown.enter.prevent="!$event.isComposing && confirmCanvasDialog()" />
         <p v-if="canvasDialogError" role="alert" class="task-error">{{ canvasDialogError }}</p>
         <DialogFooter>
           <Button variant="outline" :disabled="canvasDialogBusy" @click="canvasDialog = undefined">取消</Button>
@@ -924,7 +925,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, setPrompt: (text
   display: flex;
   flex-direction: column;
   background: #1b1b1c;
-  border: 1px solid var(--color-border);
+  border: 0;
   border-radius: 20px;
   z-index: 40;
   opacity: 0;
@@ -969,26 +970,27 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, setPrompt: (text
 .workspace-select { max-width: min(300px, 65vw); min-width: 0; border: 0; border-radius: 8px; padding: 5px 8px; background: transparent; color: var(--color-muted); font-size: 12px; cursor: pointer; }
 .workspace-select:hover, .workspace-select:focus { background: var(--color-surface-soft); color: var(--color-text); }
 .workspace-select:disabled { cursor: default; opacity: .6; }
-.canvas-library { margin-top: clamp(36px, 6vh, 68px); }
+.canvas-library:not(:first-of-type) { margin-top: 28px; }
 .canvas-library-head { display: flex; align-items: center; gap: 8px; margin: 10px 0 20px; color: var(--color-text); font-size: 16px; font-weight: 600; }
 .canvas-library-count { color: var(--color-muted); font-size: 11px; font-weight: 400; }
 .canvas-library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 8px; }
 .canvas-library-card { position: relative; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 7px; padding: 18px; border: 1px solid var(--color-border); border-radius: 16px; background: var(--color-surface); color: var(--color-text); text-align: left; transition: border-color .2s, background .2s, transform .2s; }
-.canvas-library-card:hover, .canvas-library-card:focus-visible { border-color: var(--color-border-strong); background: var(--color-surface-soft); transform: translateY(-2px); }
+.canvas-library-card:hover, .canvas-library-card:focus-within { border-color: var(--color-border-strong); background: var(--color-gray-deep); transform: translateY(-2px); }
 .canvas-library-create { font: inherit; cursor: pointer; border-style: dashed; border-color: var(--color-border-strong); background: transparent; }
 .canvas-library-create .canvas-library-icon { color: var(--color-info); }
 .canvas-library-create:disabled { opacity: .5; cursor: not-allowed; transform: none; }
 .canvas-library-main { display: flex; min-width: 0; width: 100%; flex-direction: column; align-items: flex-start; gap: 7px; border: 0; padding: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .canvas-library-menu { position: absolute; top: 8px; right: 8px; display: grid; width: 28px; height: 28px; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--color-muted); cursor: pointer; transition: background .2s, color .2s; }
-.canvas-library-menu:hover { background: var(--color-surface-soft); color: var(--color-text); }
+.canvas-library-menu:hover, .canvas-library-menu[aria-expanded="true"] { background: var(--color-raised); color: var(--color-text); }
 .canvas-library-icon { display: grid; height: 28px; margin-bottom: 16px; place-items: center; color: var(--color-primary); }
 .canvas-library-name { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 500; }
 .canvas-library-date, .canvas-library-empty { color: var(--color-muted); font-size: 11px; }
 .canvas-library-empty { padding: 12px 0 4px; }
 .canvas-menu-content { min-width: 132px; }
 .canvas-menu-content [data-slot="dropdown-menu-item"] { gap: 8px; }
-.canvas-dialog { max-width: 420px; }
-.canvas-dialog :deep(input) { min-height: 40px; color: var(--color-text); }
+:global(.ai-elements.canvas-dialog) { max-width: min(420px, calc(100vw - 32px)); overflow-wrap: anywhere; --ai-background: var(--color-gray-deep); }
+:global(.canvas-dialog input) { min-height: 40px; color: var(--color-text); }
+:global(.canvas-dialog [data-variant="destructive"]) { color: var(--color-black); }
 
 .ai-panel-header {
   display: flex;
@@ -1037,7 +1039,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, setPrompt: (text
 .welcome-chips button:hover { border-color: rgba(91,168,255,.65); background: #2d3034; }
 .skill-search { display: flex; align-items: center; gap: 8px; margin-top: 20px; padding: 11px 12px; border-bottom: 1px solid var(--color-border); color: var(--color-muted); }
 .skill-search input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--color-text); font-size: 13px; }
-.starter-skill-list { overflow: hidden; border: 1px solid var(--color-border); border-radius: 14px; background: #252526; }
+.starter-skill-list { overflow: hidden; border: 0; border-radius: 14px; background: #252526; }
 .starter-skill, .skill-footer { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 12px 14px; border: 0; border-bottom: 1px solid rgba(255,255,255,.06); background: transparent; color: var(--color-text); text-align: left; cursor: pointer; }
 .starter-skill:hover, .skill-footer:hover { background: rgba(255,255,255,.05); }
 .starter-skill span { min-width: 0; }
@@ -1081,7 +1083,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, setPrompt: (text
 
 .panel-task {
   background: rgba(var(--color-white-rgb), 0.05);
-  border: 1px solid var(--color-border);
+  border: 0;
   border-radius: 10px;
   padding: 12px;
   font-size: 12px;

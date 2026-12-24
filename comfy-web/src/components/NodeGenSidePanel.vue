@@ -356,7 +356,7 @@ async function handleGenerate() {
   display: flex;
   flex-direction: column;
   height: 100%;
-  border: 1px solid var(--color-border);
+  border: 0;
   border-radius: var(--radius-lg);
   background: linear-gradient(180deg, rgba(var(--color-surface-rgb), 0.97), rgba(var(--color-surface-rgb), 0.96));
   backdrop-filter: var(--glass-blur);

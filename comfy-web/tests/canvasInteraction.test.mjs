@@ -35,7 +35,7 @@ function canvasSetup(extra = {}) {
     subscribeCanvasTasks: () => () => {},
     watch: noop, provide: noop, onMounted: noop, onBeforeUnmount: noop, onBeforeRouteLeave: noop,
     ...extra,
-  }, ['connectionPaths', 'connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'normalizeNode', 'syncModelParameters', 'run', 'assets', 'activeId', 'submitting', 'groupSelection', 'ungroupSelection', 'persistedNode', 'canUngroup', 'undo', 'redo', 'homeMode', 'paste', 'restoreNode', 'openPreview', 'stepPreview', 'previewAsset', 'previewItems'])
+  }, ['connectionPaths', 'connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'addNode', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'normalizeNode', 'syncModelParameters', 'run', 'assets', 'activeId', 'submitting', 'groupSelection', 'ungroupSelection', 'persistedNode', 'canUngroup', 'undo', 'redo', 'homeMode', 'paste', 'restoreNode', 'openPreview', 'stepPreview', 'previewAsset', 'previewItems', 'imageModels'])
   setup.ready.value = true
   setup.nodes.value.push(makeNode('remote-imageGenerationNode', { x: 0, y: 0 }))
   return { ...setup, flow, window }
@@ -147,6 +147,38 @@ test('画布历史和模型切换保留所选比例，清理旧尺寸字段', ()
   assert.deepEqual(node.data.parameters, { aspect_ratio: '3:2', image_size: '2K' })
 })
 
+test('新图片生成节点优先使用配置完整的 GPT 图片模型', () => {
+  const canvas = canvasSetup()
+  canvas.imageModels.value = [
+    { id: 1, name: 'gemini-3.1-flash-image-preview', parameters: { fields: [{ key: 'image_size', default: '2K' }] } },
+    { id: 4, name: 'gpt-image-2', parameters: { fields: [
+      { key: 'image_size', default: '1K' }, { key: 'quality', default: 'auto' }, { key: 'n', default: 1 },
+      { key: 'background', default: 'auto' }, { key: 'output_format', default: 'png' }, { key: 'output_compression', default: 100 },
+    ] } },
+  ]
+  const node = canvas.addNode('remote-imageGenerationNode')
+  assert.equal(node.data.model, '4')
+  assert.deepEqual(node.data.parameters, {
+    aspect_ratio: '1:1', image_size: '1K', quality: 'auto', n: 1, background: 'auto', output_format: 'png', output_compression: 100,
+  })
+  canvas.imageModels.value = canvas.imageModels.value.slice(0, 1)
+  const gemini = canvas.addNode('remote-imageGenerationNode')
+  assert.equal(gemini.data.model, '1')
+  assert.deepEqual(gemini.data.parameters, { aspect_ratio: '1:1', image_size: '2K' })
+})
+
+test('画布先于模型列表加载时，保留已保存的图片参数', () => {
+  const canvas = canvasSetup()
+  const node = canvas.nodes.value[0]
+  node.data.model = '4'
+  const saved = { aspect_ratio: '16:9', image_size: '4K', quality: 'high', n: 2, background: 'opaque', output_format: 'webp', output_compression: 80 }
+  node.data.parameters = { ...saved }
+  canvas.normalizeNode(node)
+  canvas.imageModels.value = [{ id: 4, parameters: { fields: Object.keys(saved).map(key => ({ key })) } }]
+  canvas.normalizeNode(node)
+  assert.deepEqual(node.data.parameters, saved)
+})
+
 test('批量拖线从三个子节点的实际输出口出发并汇聚到指针，普通拖线保留一条', () => {
   const canvas = canvasSetup({ getBezierPath: ({ sourceX, sourceY, targetX, targetY }) => [[sourceX, sourceY, targetX, targetY]] })
   canvas.flow.findNode = id => ({
@@ -238,9 +270,32 @@ test('深度图同步请求只发送相应参数，等待期间禁用生成并�
   }
 })
 
-test('图片和视频节点未选技能时禁止优化，反推允许空提示词', async () => {
+test('画布拦截页面缩放，包括挂载在画布外的弹层，保留普通滚轮', async () => {
+  const window = new EventTarget()
+  let mount, unmount
+  canvasSetup({
+    window, onMounted: fn => { mount = fn }, onBeforeUnmount: fn => { unmount = fn },
+    useRouter: () => ({ currentRoute: ref({ query: { all: '1' } }) }),
+    listCanvases: async () => [], getApiModels: async () => [], setActiveCanvas: () => {},
+  })
+  await mount()
+  for (const inside of [false, true]) {
+    window.closest = () => inside
+    for (const modifiers of [{ ctrlKey: true }, { metaKey: true }, {}]) {
+      const event = Object.assign(new Event('wheel', { cancelable: true }), modifiers)
+      window.dispatchEvent(event)
+      assert.equal(event.defaultPrevented, !!(modifiers.ctrlKey || modifiers.metaKey))
+      assert.equal(event.cancelBubble, false)
+    }
+  }
+  unmount()
+  const event = Object.assign(new Event('wheel', { cancelable: true }), { ctrlKey: true })
+  assert.equal(window.dispatchEvent(event), true)
+})
+
+test('图片和视频节点未选技能时按节点类型优化，手选技能优先，反推允许空提示词', async () => {
   for (const type of ['remote-imageGenerationNode', 'remote-videoGenerationNode']) {
-    const props = { id: 'target', type, data: makeNode(type, { x: 0, y: 0 }).data }
+    const props = reactive({ id: 'target', type, data: makeNode(type, { x: 0, y: 0 }).data })
     props.data.prompt = '原始提示词'
     const requests = []
     const state = loadSetup('../src/components/CanvasNode.vue', {
@@ -248,13 +303,13 @@ test('图片和视频节点未选技能时禁止优化，反推允许空提示�
       inject: () => ({ isSubmitting: () => false, optimizePrompt: async (...args) => { requests.push(args); return true } }),
       useVueFlow: () => ({}), watch: () => {}, onBeforeUnmount: () => {},
     }, ['canOptimizePrompt', 'optimizePrompt', 'selectedSkillId'])
-    assert.equal(state.canOptimizePrompt.value, false)
+    assert.equal(state.canOptimizePrompt.value, true)
     await state.optimizePrompt()
-    assert.deepEqual(requests, [])
+    assert.deepEqual(requests, [['target', type.includes('video') ? 'seedance-prompt' : 'gpt-image-2-style-library']])
     state.selectedSkillId.value = 'seedance-prompt'
     assert.equal(state.canOptimizePrompt.value, true)
     await state.optimizePrompt()
-    assert.deepEqual(requests, [['target', 'seedance-prompt']])
+    assert.deepEqual(requests.at(-1), ['target', 'seedance-prompt'])
     assert.equal(state.selectedSkillId.value, '')
     props.data.prompt = ''
     state.selectedSkillId.value = 'seedance-prompt'

@@ -1406,7 +1406,7 @@ function stopResize() {
   position: relative;
   height: 100vh;
   overflow: hidden;
-  background: transparent;
+  background: var(--color-bg);
   animation: page-enter 0.45s ease both;
   display: flex;
   flex-direction: column;
@@ -1539,7 +1539,7 @@ function stopResize() {
   flex-direction: column;
   gap: 10px;
   padding: 14px;
-  border: 1px solid var(--color-border);
+  border: 0;
   border-radius: var(--radius-lg);
   background: rgba(var(--color-surface-rgb), 0.42);
   box-shadow: var(--shadow-soft);
@@ -1594,7 +1594,7 @@ function stopResize() {
   position: relative;
   min-height: 150px;
   overflow: hidden;
-  border: 1px solid var(--color-border);
+  border: 0;
   border-radius: var(--radius-lg);
   background: rgba(var(--color-surface-rgb), 0.24);
   backdrop-filter: var(--glass-blur);

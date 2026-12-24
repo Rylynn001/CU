@@ -4,7 +4,7 @@
   min-height: 100vh;
   position: relative;
   overflow: hidden;
-  background: var(--color-black);
+  background: var(--color-bg);
   animation: page-enter 0.45s ease both;
 }
 
@@ -30,7 +30,7 @@
 }
 
 
-/* ── 双栏布局 ── */
+/* ── 三栏布局 ── */
 .layout {
   position: relative;
   z-index: 1;
@@ -39,7 +39,13 @@
   overflow: hidden;
   gap: 14px;
   padding: 16px;
-  background: var(--color-black);
+  background: var(--color-bg);
+}
+
+.layout > .left-panel,
+.layout > .right-panel,
+.layout > .asset-sidebar {
+  background: var(--color-bg);
 }
 
 /* ── 左面板 ── */
@@ -49,9 +55,8 @@
   max-width: 340px;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--color-border);
+  border: 0;
   border-radius: var(--radius-lg);
-  background: var(--color-surface-base);
   backdrop-filter: var(--glass-blur);
   box-shadow: var(--shadow-soft);
   overflow-y: auto;
@@ -84,7 +89,7 @@
   position: absolute;
   z-index: 100;
   background: rgba(var(--color-surface-rgb), 0.94);
-  border: 1px solid var(--color-border);
+  border: 0;
   border-radius: var(--radius-md);
   padding: 4px;
   display: flex;
@@ -165,9 +170,9 @@
   flex-direction: column;
   gap: 10px;
   padding: 14px;
-  border: 1px solid rgba(var(--color-white-rgb), 0.14);
+  border: 0;
   border-radius: 14px;
-  background: var(--color-black);
+  background: var(--color-bg);
 }
 .parameter-panel-heading {
   display: flex;
@@ -197,7 +202,6 @@
 }
 .parameter-label { color: var(--color-muted); font-size: 11px; white-space: nowrap; }
 .parameter-control { min-width: 0; max-width: 100%; }
-.api-parameter .row-select { width: 100%; }
 .parameter-number,
 .parameter-text {
   width: 100%;
@@ -352,9 +356,8 @@
   flex-direction: row;
   overflow: hidden;
   padding: 0;
-  border: 1px solid var(--color-border);
+  border: 0;
   border-radius: var(--radius-lg);
-  background: var(--color-surface-base);
   backdrop-filter: var(--glass-blur);
   box-shadow: var(--shadow-soft);
 }
@@ -384,7 +387,7 @@
 .edit-sidebar {
   width: 280px;
   flex-shrink: 0;
-  border-left: 1px solid var(--color-border);
+  border: 0;
   background: rgba(var(--color-white-rgb), 0.025);
   display: flex;
   flex-direction: column;
@@ -587,8 +590,8 @@
   .layout { flex-direction: column; height: auto; padding: 12px; }
   .left-panel { flex: none; min-width: 0; width: 100%; max-width: 100%; }
   .right-panel { flex: none; width: 100%; }
-  .edit-sidebar { width: 100%; border-left: none; border-top: 1px solid var(--color-border); }
-  .asset-sidebar { width: 100%; border-left: none; border-top: 1px solid rgba(var(--color-white-rgb), 0.06); height: 400px; }
+  .edit-sidebar { width: 100%; }
+  .asset-sidebar { width: 100%; height: 400px; }
 }
 
 @media (max-width: 380px) {

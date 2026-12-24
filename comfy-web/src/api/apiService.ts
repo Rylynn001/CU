@@ -87,7 +87,9 @@ export async function listCanvases(): Promise<CanvasSummary[]> {
   return data.canvases ?? []
 }
 
-export async function createCanvas(name = '新画布'): Promise<CanvasSummary> {
+export async function createCanvas(name: string): Promise<CanvasSummary> {
+  name = name.trim()
+  if (!name) throw new Error('请输入画布名称')
   const res = await authFetch(`${BASE}/canvases`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

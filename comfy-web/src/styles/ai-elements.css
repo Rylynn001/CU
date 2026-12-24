@@ -31,7 +31,8 @@
 .ai-elements [data-disabled] { cursor: not-allowed; }
 .ai-elements [data-slot="select-content"],
 .ai-elements [data-slot="hover-card-content"],
-.ai-elements [data-slot="dialog-content"] { background: var(--color-surface-base); color: var(--color-text); border-color: var(--color-border); }
+.ai-elements [data-slot="dialog-content"] { background: var(--color-surface-base); color: var(--color-text); border: 0; }
+.ai-elements:is([data-slot="dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="select-content"], [data-slot="hover-card-content"]) { border: 0; }
 .ai-elements [data-stream-markdown] { overflow-wrap: anywhere; }
 .ai-elements pre { max-width: 100%; overflow-x: auto; }
 /* 项目全局重置位于层外，这里恢复官方组件的间距工具类。 */

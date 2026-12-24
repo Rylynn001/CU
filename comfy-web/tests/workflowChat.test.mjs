@@ -634,8 +634,8 @@ function canvasEntry(bindings = {}) {
   const calls = []
   const api = loadScript(prepare.getText(script), {
     ...state,
-    createCanvas: async () => { calls.push('创建'); return { id: 23, name: '新画布' } },
-    openBoard: async id => { calls.push(['打开', id]); state.activeId.value = id; return true },
+    createCanvas: async name => { calls.push(['创建', name]); return { id: 23, name } },
+    openBoard: async id => { calls.push(['打开', id]); state.activeId.value = id; state.homeMode.value = false; return true },
     persist: async () => { calls.push('保存') },
     ...bindings,
   }, ['prepareChatCanvas'])
@@ -676,22 +676,21 @@ test('优化结果只回填原节点，拒绝覆盖编辑、生成中的节点�
 test('手动新建画布置于列表首位并进入画布，创建期间重复点击不重复请求', async () => {
   const { descriptor } = parse(readFileSync(new URL('../src/views/Canvas.vue', import.meta.url), 'utf8'))
   const script = ts.createSourceFile('canvas.ts', descriptor.scriptSetup.content, ts.ScriptTarget.Latest, true)
-  const functions = script.statements.filter(statement => ts.isFunctionDeclaration(statement) && ['newBoard', 'enterBoard'].includes(statement.name.text))
+  const create = script.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name.text === 'createNamedBoard')
   const state = { homeMode: ref(true), boards: ref([{ id: 12 }]), loading: ref(false), creating: ref(false), submitting: new Set(), uploadBusy: ref(false), chatBusy: ref(false) }
   const opened = []
   let finishCreate
   let creates = 0
-  const api = loadScript(functions.map(fn => fn.getText(script)).join('\n'), {
+  const api = loadScript(create.getText(script), {
     ...state, persist: async () => {},
-    createCanvas: () => { creates++; return new Promise(resolve => { finishCreate = resolve }) },
-    openBoard: async id => { opened.push(id); return true },
-    ElMessage: { error: error => assert.fail(error) }, message: String,
-  }, ['newBoard'])
-  const pending = api.newBoard()
+    createCanvas: name => { assert.equal(name, '分镜'); creates++; return new Promise(resolve => { finishCreate = resolve }) },
+    openBoard: async id => { opened.push(id); state.homeMode.value = false; return true },
+  }, ['createNamedBoard'])
+  const pending = api.createNamedBoard('  分镜  ')
   await Promise.resolve()
-  await api.newBoard()
+  await api.createNamedBoard('分镜')
   assert.equal(creates, 1)
-  finishCreate({ id: 23, name: '新画布' })
+  finishCreate({ id: 23, name: '分镜' })
   await pending
   assert.deepEqual(state.boards.value.map(board => board.id), [23, 12])
   assert.deepEqual(opened, [23])
@@ -699,11 +698,14 @@ test('手动新建画布置于列表首位并进入画布，创建期间重复�
   assert.equal(state.creating.value, false)
 })
 
-test('未选画布首次任务自动创建，后续消息复用当前画布', async () => {
+test('未选画布时必须先输入名称，后续消息复用当前画布', async () => {
   const entry = canvasEntry()
+  await assert.rejects(entry.prepareChatCanvas(), /请输入画布名称/)
+  await assert.rejects(entry.prepareChatCanvas('   '), /请输入画布名称/)
+  assert.deepEqual(entry.calls, [])
+  assert.equal(await entry.prepareChatCanvas('  海报  '), 23)
   assert.equal(await entry.prepareChatCanvas(), 23)
-  assert.equal(await entry.prepareChatCanvas(), 23)
-  assert.deepEqual(entry.calls, ['创建', ['打开', 23], '保存', '保存'])
+  assert.deepEqual(entry.calls, [['创建', '海报'], ['打开', 23], '保存', '保存'])
   assert.equal(entry.homeMode.value, false)
   assert.equal(entry.chatPanelOpen.value, true)
 })
@@ -716,10 +718,26 @@ test('选择已有画布时不创建，创建后的加载失败重试也不会�
 
   let opens = 0
   const retry = canvasEntry({ openBoard: async () => ++opens > 1 })
-  await assert.rejects(retry.prepareChatCanvas(), /画布加载失败/)
+  await assert.rejects(retry.prepareChatCanvas('海报'), /画布加载失败/)
   assert.equal(retry.homeMode.value, true)
   await retry.prepareChatCanvas()
-  assert.equal(retry.calls.filter(call => call === '创建').length, 1)
+  assert.equal(retry.calls.filter(call => call[0] === '创建').length, 1)
+})
+
+test('删除最后一张画布后清空选择，不再自动创建', async () => {
+  const { descriptor } = parse(readFileSync(new URL('../src/views/Canvas.vue', import.meta.url), 'utf8'))
+  const script = ts.createSourceFile('canvas.ts', descriptor.scriptSetup.content, ts.ScriptTarget.Latest, true)
+  const remove = script.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name.text === 'removeBoard')
+  const boards = ref([{ id: 12 }])
+  const homeCanvasId = ref(12)
+  const calls = []
+  const api = loadScript(remove.getText(script), {
+    boards, homeCanvasId, deleteCanvas: async id => calls.push(id), forgetCanvasTasks: () => {},
+  }, ['removeBoard'])
+  await api.removeBoard(12)
+  assert.deepEqual(calls, [12])
+  assert.equal(boards.value.length, 0)
+  assert.equal(homeCanvasId.value, undefined)
 })
 
 test('空名称不提交，重命名和删除只操作菜单选中的画布', async () => {

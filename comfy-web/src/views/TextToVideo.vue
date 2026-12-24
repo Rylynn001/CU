@@ -107,7 +107,7 @@ const apiParameterFields = computed(() => generationParameterFields('video', sel
 const showAdvancedApi = ref(false)
 function fieldOptions(field: (typeof apiParameterFields.value)[number]) {
   if (field.key === 'aspect_ratio') return VIDEO_ASPECT_RATIOS
-  return (field.options || []).map(option => ({ value: String(option), label: String(option) }))
+  return (field.options || []).map(value => ({ value, label: String(value) }))
 }
 function resetApiParameters() {
   showAdvancedApi.value = false
@@ -819,7 +819,7 @@ onUnmounted(() => {
                 <span class="parameter-label">{{ field.label }}<span v-if="field.key === 'duration' || field.type === 'slider'" class="duration-value">{{ apiParameters[field.key] }}{{ field.key === 'duration' ? ' 秒' : '' }}</span></span>
                 <ElSlider v-if="field.key === 'duration' || field.type === 'slider'" :model-value="Number(apiParameters[field.key] ?? field.default ?? field.min ?? 1)" :min="field.min ?? 1" :max="field.max ?? 60" :step="field.step ?? 1" :show-tooltip="false" :aria-label="field.label" class="parameter-control" @update:model-value="apiParameters[field.key] = Number($event)" />
                 <SegmentedControl
-                  v-else-if="field.type === 'select' && (field.key === 'aspect_ratio' || (field.options?.length || 0) <= 5)"
+                  v-else-if="field.type === 'select'"
                   :model-value="String(apiParameters[field.key] ?? '')"
                   :options="fieldOptions(field)"
                   :label="field.label"
@@ -827,9 +827,6 @@ onUnmounted(() => {
                   class="parameter-control"
                   @update:model-value="apiParameters[field.key] = $event"
                 />
-                <ElSelect v-else-if="field.type === 'select'" v-model="apiParameters[field.key]" class="row-select parameter-control">
-                <ElOption v-for="option in field.options || []" :key="String(option)" :label="String(option)" :value="option" />
-              </ElSelect>
                 <input v-else-if="field.type === 'number'" v-model.number="apiParameters[field.key]" class="stepper-input parameter-control" type="number"
                 :min="field.min" :max="field.max" :step="field.step || 1" />
                 <label v-else-if="field.type === 'boolean'" class="parameter-switch parameter-control"><input v-model="apiParameters[field.key]" type="checkbox" /><span>启用</span></label>
@@ -846,7 +843,7 @@ onUnmounted(() => {
                   <span class="parameter-label">{{ field.label }}<span v-if="field.key === 'duration' || field.type === 'slider'" class="duration-value">{{ apiParameters[field.key] }}{{ field.key === 'duration' ? ' 秒' : '' }}</span></span>
                   <ElSlider v-if="field.key === 'duration' || field.type === 'slider'" :model-value="Number(apiParameters[field.key] ?? field.default ?? field.min ?? 1)" :min="field.min ?? 1" :max="field.max ?? 60" :step="field.step ?? 1" :show-tooltip="false" :aria-label="field.label" class="parameter-control" @update:model-value="apiParameters[field.key] = Number($event)" />
                   <SegmentedControl
-                    v-else-if="field.type === 'select' && (field.key === 'aspect_ratio' || (field.options?.length || 0) <= 5)"
+                    v-else-if="field.type === 'select'"
                     :model-value="String(apiParameters[field.key] ?? '')"
                     :options="fieldOptions(field)"
                     :label="field.label"
@@ -854,9 +851,6 @@ onUnmounted(() => {
                     class="parameter-control"
                     @update:model-value="apiParameters[field.key] = $event"
                   />
-                  <ElSelect v-else-if="field.type === 'select'" v-model="apiParameters[field.key]" class="row-select parameter-control">
-                    <ElOption v-for="option in field.options || []" :key="String(option)" :label="String(option)" :value="option" />
-                  </ElSelect>
                   <input v-else-if="field.type === 'number'" v-model.number="apiParameters[field.key]" class="stepper-input parameter-control" type="number" :min="field.min" :max="field.max" :step="field.step || 1" />
                   <label v-else-if="field.type === 'boolean'" class="parameter-switch parameter-control"><input v-model="apiParameters[field.key]" type="checkbox" /><span>启用</span></label>
                   <input v-else v-model="apiParameters[field.key]" class="parameter-text parameter-control" type="text" />

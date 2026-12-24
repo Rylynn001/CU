@@ -260,7 +260,7 @@ async function handleGenerate() {
   display: flex;
   flex-direction: column;
   background: rgba(var(--color-surface-rgb), 0.98);
-  border: 1px solid rgba(var(--color-white-rgb), 0.12);
+  border: 0;
   border-radius: 18px;
   box-shadow: 0 25px 80px rgba(var(--color-black-rgb), 0.6);
   overflow: hidden;

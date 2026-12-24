@@ -16,15 +16,22 @@
   color-scheme: dark;
   --color-white-rgb: 255, 255, 255;
   --color-black-rgb: 0, 0, 0;
-  --color-surface-rgb: 0, 0, 0;
+  --color-bg-rgb: 18, 18, 18;
+  --color-surface-rgb: var(--color-bg-rgb);
+  --color-nav-rgb: 15, 15, 15;
   --color-white: #ffffff;
   --color-black: #000000;
-  --color-bg: #121212;
-  --color-raised: #222222;
-  --color-selected: #292929;
-  --color-track: #404040;
+  --color-gray-deep: #171717;
+  --color-gray-medium: #212121;
+  --color-gray-light: #2a2a2a;
+  --color-gray-pale: #383838;
+  --color-bg: rgb(var(--color-bg-rgb));
+  --color-raised: var(--color-gray-medium);
+  --color-selected: var(--color-gray-light);
+  --color-track: var(--color-gray-pale);
   --color-highlight: linear-gradient(105deg, #fff8f1, #ffe9d7 26%, #c1f3ff 72%, #f7fcff);
   --color-surface-base: rgb(var(--color-surface-rgb));
+  --color-nav: rgb(var(--color-nav-rgb));
   --color-text-soft-rgb: 235, 235, 235;
   --color-text-soft: #ebebeb;
   --color-success-rgb: 34, 197, 94;
@@ -96,18 +103,7 @@ html, body {
 .studio-backdrop {
   position: relative;
   isolation: isolate;
-  background: radial-gradient(ellipse 550px 225px at 50% 0, #192735, transparent);
-}
-
-.studio-backdrop::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto;
-  z-index: -1;
-  height: 245px;
-  pointer-events: none;
-  background: radial-gradient(circle, rgba(var(--color-white-rgb), 0.08) 1px, transparent 2px) center top / 21px 21px;
-  mask-image: radial-gradient(ellipse 470px 220px at 50% 45%, black, transparent);
+  background: var(--color-bg);
 }
 
 button,
@@ -206,10 +202,15 @@ select:focus-visible {
   color: var(--color-faint) !important;
 }
 
+.el-popper.is-light,
+.el-popper.is-light > .el-popper__arrow::before {
+  border: 0;
+}
+
 .el-select-dropdown {
   background: rgba(var(--color-surface-rgb), 0.78) !important;
   backdrop-filter: var(--glass-blur) !important;
-  border: 1px solid var(--color-border) !important;
+  border: 0 !important;
   border-radius: var(--radius-md) !important;
   box-shadow: var(--shadow-soft) !important;
 }
@@ -281,7 +282,7 @@ select:focus-visible {
 /* Element Plus 弹窗暗色覆盖 */
 .el-dialog {
   background: var(--color-raised) !important;
-  border: 1px solid var(--color-border) !important;
+  border: 0 !important;
   border-radius: var(--radius-lg) !important;
   backdrop-filter: var(--glass-blur) !important;
   box-shadow: var(--shadow-lift) !important;

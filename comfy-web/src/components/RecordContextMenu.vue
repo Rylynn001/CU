@@ -309,7 +309,7 @@ defineExpose({ open })
   padding: 5px;
   border-radius: 10px;
   background: rgba(var(--color-surface-rgb), 0.95);
-  border: 1px solid rgba(var(--color-white-rgb), 0.1);
+  border: 0;
   box-shadow: 0 8px 24px rgba(var(--color-black-rgb), 0.4);
   backdrop-filter: blur(12px);
   transform-origin: top left;
@@ -357,7 +357,7 @@ defineExpose({ open })
   max-width: 800px;
   max-height: 85vh;
   background: rgba(var(--color-surface-rgb), 0.98);
-  border: 1px solid rgba(var(--color-white-rgb), 0.12);
+  border: 0;
   border-radius: 20px;
   box-shadow: 0 25px 80px rgba(var(--color-black-rgb), 0.6);
   display: flex;

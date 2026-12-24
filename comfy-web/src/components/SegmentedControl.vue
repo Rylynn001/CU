@@ -1,7 +1,7 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="T extends string | number">
 defineProps<{
-  modelValue: string
-  options: ReadonlyArray<{ value: string; label: string; width?: number; height?: number }>
+  modelValue: string | number
+  options: ReadonlyArray<{ value: T; label: string; width?: number; height?: number }>
   label: string
   disabled?: boolean
   variant?: 'prominent' | 'tabs'
@@ -16,7 +16,7 @@ function ratioShapeStyle(option: { width?: number; height?: number }) {
 }
 
 const emit = defineEmits<{
-  'update:modelValue': [value: string]
+  'update:modelValue': [value: T]
 }>()
 </script>
 
@@ -26,8 +26,8 @@ const emit = defineEmits<{
       v-for="option in options"
       :key="option.value"
       type="button"
-      :class="{ active: modelValue === option.value, 'ratio-option': showRatioShapes }"
-      :aria-pressed="modelValue === option.value"
+      :class="{ active: String(modelValue) === String(option.value), 'ratio-option': showRatioShapes }"
+      :aria-pressed="String(modelValue) === String(option.value)"
       :disabled="disabled"
       @click="emit('update:modelValue', option.value)"
     >
@@ -44,8 +44,8 @@ const emit = defineEmits<{
   width: 100%;
   min-width: 0;
   gap: 3px;
-  background: rgba(var(--color-white-rgb), 0.055);
-  border: 1px solid var(--color-border);
+  background: var(--color-gray-medium);
+  border: 0;
   border-radius: var(--radius-sm);
   padding: 2px;
 }
@@ -54,7 +54,7 @@ const emit = defineEmits<{
   min-width: 0;
   padding: 5px 4px;
   background: none;
-  border: none;
+  border: 0;
   color: var(--color-muted);
   font-size: 12px;
   border-radius: 6px;
@@ -75,8 +75,6 @@ const emit = defineEmits<{
   color: var(--color-text-soft);
 }
 
-.segmented-control button.ratio-option:hover:not(:disabled) { background: rgba(var(--color-white-rgb), 0.08); }
-
 .ratio-shape {
   display: inline-block;
   box-sizing: border-box;
@@ -87,21 +85,31 @@ const emit = defineEmits<{
 
 .ratio-shape.automatic { border-style: dashed; }
 
-.segmented-control button:hover:not(:disabled, .active) {
-  background: var(--color-surface-soft);
+.segmented-control:not(.tabs, .prominent, .ratio-control) button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.segmented-control:not(.tabs, .prominent) button:is(:hover, :focus-visible):not(:disabled, .active) {
+  background: var(--color-gray-pale);
   color: var(--color-text);
 }
 
-.segmented-control button.active {
-  background: var(--color-text-soft);
-  color: var(--color-bg);
+.segmented-control:not(.tabs, .prominent) button.active {
+  background: var(--color-white);
+  color: var(--color-black);
+  font-weight: 600;
+}
+
+.segmented-control:is(.tabs, .prominent) button:hover:not(:disabled, .active) {
+  background: var(--color-surface-soft);
+  color: var(--color-text);
 }
 
 .segmented-control.prominent {
   width: min(320px, 100%);
   height: 40px;
   grid-template-columns: repeat(2, 1fr);
-  border: 0;
   border-radius: 22px;
   background: var(--color-track);
 }
@@ -115,13 +123,13 @@ const emit = defineEmits<{
 
 .prominent button.active {
   background: var(--color-highlight);
+  color: var(--color-bg);
 }
 
 .segmented-control.tabs {
   display: flex;
   padding: 0;
   overflow: auto;
-  border: none;
   background: transparent;
   scrollbar-width: none;
 }

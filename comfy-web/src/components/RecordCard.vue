@@ -115,7 +115,7 @@ function formatTime(ts: number): string {
 
 <style scoped>
 .record-card {
-  background: linear-gradient(180deg, rgba(var(--color-surface-rgb), 0.42), rgba(var(--color-surface-rgb), 0.28));
+  background: var(--color-bg);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   overflow: hidden;
