@@ -315,8 +315,8 @@ h1 { margin-bottom: 20px; font-size: 30px; line-height: 42px; font-weight: 700; 
 .tool:first-child { background: linear-gradient(105deg, rgba(var(--color-info-rgb), .18), #182431); }
 .tool:nth-child(3) { background: linear-gradient(105deg, #1d4248, #182a2c); }
 .tool img { width: 48%; height: 100%; object-fit: cover; border-radius: 12px; }
-.tool span { display: block; font-size: 12px; margin-top: 6px; color: var(--color-muted); }
-.tool:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.tool span { display: block; font-size: 12px; margin-top: 6px; color: var(--color-muted); transition: color .2s; }
+.tool:hover span { color: var(--color-text); }
 #inspiration { margin-top: 40px; }
 .filters { justify-content: space-between; gap: 20px; }
 .filters label { width: min(30%, 312px); color: var(--color-muted); flex-shrink: 0; }

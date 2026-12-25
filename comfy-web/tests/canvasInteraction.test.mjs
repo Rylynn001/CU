@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs'
 import { parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import { computed, markRaw, reactive, ref } from 'vue'
-import { DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, collectInputs, makeNode, nodeKinds, validConnection } from '../src/services/canvasGraph.ts'
+import { DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, canvasAssetNodes, collectInputs, makeNode, nodeKinds, validConnection } from '../src/services/canvasGraph.ts'
+import { cacheAssetFavoriteTags } from '../src/composables/useAssetFavorites.ts'
 import { normalizeAspectRatioParameters } from '../src/constants/aspectRatios.ts'
 
 // 直接执行组件的脚本，隔离接口和挂载副作用，避免把处理逻辑复制到测试里。
@@ -27,9 +28,10 @@ function canvasSetup(extra = {}) {
     querySelector: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 800 }) }),
   } }
   const noop = () => {}
+  const ElMessage = { warning: noop, error: noop, success: noop, info: noop }
   const setup = loadSetup('../src/views/Canvas.vue', {
-    computed, markRaw, reactive, ref, makeNode, nodeKinds, validConnection, window, normalizeAspectRatioParameters,
-    DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, collectInputs,
+    computed, markRaw, reactive, ref, makeNode, nodeKinds, validConnection, window, ElMessage, normalizeAspectRatioParameters,
+    DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, collectInputs, canvasAssetNodes, cacheAssetFavoriteTags,
     useVueFlow: () => flow, CanvasNodeComponent: {}, CanvasGroupNode: {}, canvasActionsKey: Symbol(),
     useRouter: () => ({}),
     subscribeCanvasTasks: () => () => {},

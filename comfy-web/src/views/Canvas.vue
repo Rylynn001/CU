@@ -6,18 +6,21 @@ import { VueFlow, useVueFlow, getBezierPath, SelectionMode, type Connection, typ
 import { Background } from '@vue-flow/background'
 import { MiniMap } from '@vue-flow/minimap'
 import { ElButton, ElSelect, ElOption, ElMessage, ElDropdown, ElDropdownMenu, ElDropdownItem, ElInputNumber, ElTooltip } from 'element-plus'
-import { ArrowLeft, Box, Focus, Folders, Group, Hand, Image, Layers, Magnet, Map as MapIcon, MousePointer2, Network, Pencil, Plus, Redo2, ShoppingBag, Sparkles, Type, Undo2, Ungroup, Upload, Video, Workflow } from '@lucide/vue'
+import { ArrowLeft, Box, Focus, Folders, Group, Hand, Image, Layers, Magnet, Map as MapIcon, MousePointer2, Network, Pencil, Plus, Redo2, ShoppingBag, Sparkles, Type, Undo2, Ungroup, Upload, Video, Workflow, X } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import CanvasFrames from '../components/CanvasFrames.vue'
 import CanvasNodeComponent from '../components/CanvasNode.vue'
 import CanvasConnection from '../components/CanvasConnection.vue'
 import CanvasGroupNode from '../components/CanvasGroupNode.vue'
 import AssetPicker from '../components/AssetPicker.vue'
+import CanvasAssets from '../components/CanvasAssets.vue'
+import type { Asset as LibraryAsset } from '../composables/useAssetLibrary'
+import { cacheAssetFavoriteTags } from '../composables/useAssetFavorites'
 import MediaViewer from '../components/MediaViewer.vue'
 import AiChatPanel from '../components/AiChatPanel.vue'
 import CanvasDirector from '../components/CanvasDirector.vue'
 import { authFetch, createCanvas, deleteCanvas, generateCanvasDepth, getApiModels, getCanvas, listCanvases, renameCanvas, saveCanvas, uploadInputImage, type ApiModel, type CanvasSummary, type CanvasDocument } from '../api/apiService'
-import { DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, canvasActionsKey, canvasReferences, collectInputs, makeNode, nodeKinds, validConnection, type CanvasAsset, type CanvasNode, type CanvasEdge, type CanvasParameterValue, type PromptOptimizationTarget } from '../services/canvasGraph'
+import { DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, canvasActionsKey, canvasAssetNodes, canvasReferences, collectInputs, makeNode, nodeKinds, validConnection, type CanvasAsset, type CanvasNode, type CanvasEdge, type CanvasParameterValue, type PromptOptimizationTarget } from '../services/canvasGraph'
 import { arrangeCanvas } from '../services/arrangeCanvas'
 import { forgetCanvasTasks, refreshCanvasTasks, setActiveCanvas, subscribeCanvasTasks, trackCanvasTasks } from '../services/canvasTaskMonitor'
 import '@vue-flow/core/dist/style.css'
@@ -30,6 +33,14 @@ const { removeEdges } = flow
 const nodes = ref<CanvasNode[]>([])
 const edges = ref<CanvasEdge[]>([])
 const viewport = ref<ViewportTransform>({ x: 0, y: 0, zoom: 1 })
+const gridStyle = computed(() => {
+  const { x, y, zoom } = flow.viewport.value
+  return {
+    backgroundImage: `radial-gradient(circle, rgba(255,255,255,.115) ${.65 * zoom}px, transparent ${.85 * zoom}px)`,
+    backgroundSize: `${8 * zoom}px ${8 * zoom}px`,
+    backgroundPosition: `${x}px ${y}px`,
+  }
+})
 const boards = ref<CanvasSummary[]>([])
 const activeId = ref<number>()
 const activeBoard = computed(() => boards.value.find(board => board.id === activeId.value))
@@ -39,6 +50,10 @@ const ready = ref(false)
 const loadError = ref('')
 const saveState = ref('')
 const assets = ref<Record<number, CanvasAsset>>({})
+const assetSources = computed(() => canvasAssetNodes(nodes.value))
+const assetPanelOpen = ref(false)
+const assetTarget = ref<'canvas' | 'chat'>('canvas')
+const assetFocus = ref(false)
 const unavailableAssets = new Set<number>()
 const previewItems = ref<CanvasAsset[]>([])
 const previewIndex = ref(0)
@@ -292,14 +307,12 @@ watch(snapshot, () => {
 })
 
 async function hydrateAssets() {
-  const ids = [...new Set(nodes.value.flatMap(node => [
-    ...(node.type === 'remote-depthNode' ? node.data.inputAssetIds ?? [] : []),
-    ...Object.values(node.data.outputs).flatMap(output => typeof output.value === 'string' ? [] : output.value.assetIds),
-  ]))]
+  const ids = [...assetSources.value.keys()]
   if (!ids.length) return
   const response = await authFetch('/api/api-proxy/assets/by-ids', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) })
   if (!response.ok) throw new Error('素材预览加载失败，可重新打开画布重试')
   const data = await response.json()
+  cacheAssetFavoriteTags(data.assets ?? [])
   // 已删除的资产不会在查询结果中返回，避免每轮任务同步都重复拉取。
   const found = new Set<number>((data.assets ?? []).map((asset: CanvasAsset) => asset.id))
   for (const id of ids) {
@@ -709,6 +722,32 @@ function pick(id?: string, position?: { x: number; y: number }) {
   pickerVisible.value = true
 }
 
+function openAssetLibrary(target: 'canvas' | 'chat' = 'canvas') {
+  assetTarget.value = target
+  assetFocus.value = target === 'chat'
+  assetPanelOpen.value = true
+  if (target === 'chat') chatPanelOpen.value = true
+}
+
+function closeAssetLibrary() {
+  assetPanelOpen.value = false
+  assetFocus.value = false
+  assetTarget.value = 'canvas'
+}
+
+function attachChatAssets(selected: LibraryAsset[]) {
+  chatPanel.value?.addAssets(selected)
+  closeAssetLibrary()
+}
+
+function previewLibraryAsset(asset: LibraryAsset) {
+  openPreview({
+    id: asset.id,
+    type: asset.asset_type === 'video' ? 'video' : 'image',
+    url: '/api/api-proxy/output/' + encodeURIComponent(asset.location.split(/[/\\]/).pop()!),
+  })
+}
+
 function openUpload(position?: { x: number; y: number }) {
   pickerPosition.value = position
   fileInput.value?.click()
@@ -732,6 +771,13 @@ function applyAssets(selected: ImportedAsset[], position?: CanvasNode['position'
     }
   }
   void hydrateAssets().catch(error => ElMessage.warning(message(error)))
+}
+
+async function locateAssets(ids: string[]) {
+  if (window.matchMedia('(max-width: 760px)').matches) assetPanelOpen.value = false
+  nodes.value.forEach(node => { node.selected = ids.includes(node.id) })
+  await nextTick()
+  await flow.fitView({ nodes: ids, maxZoom: 1, padding: .3 })
 }
 
 async function importFiles(files: File[], position?: { x: number; y: number }) {
@@ -784,11 +830,24 @@ function paste(event: ClipboardEvent) {
 
 function dragover(event: DragEvent) {
   if (!canEdit.value) return
+  if (event.dataTransfer?.types.includes('application/x-comfy-canvas-assets')) {
+    event.dataTransfer.dropEffect = 'copy'
+    return
+  }
   const files = Array.from(event.dataTransfer?.items ?? [])
   if (files.some(item => item.kind === 'file' && isMediaFile(item))) event.dataTransfer!.dropEffect = 'copy'
 }
 
 function drop(event: DragEvent) {
+  const rawAssets = event.dataTransfer?.getData('application/x-comfy-canvas-assets')
+  if (rawAssets) {
+    try {
+      applyAssets(JSON.parse(rawAssets), flow.screenToFlowCoordinate({ x: event.clientX, y: event.clientY }))
+    } catch {
+      ElMessage.warning('无法读取拖入的资产')
+    }
+    return
+  }
   const files = Array.from(event.dataTransfer?.files ?? []).filter(isMediaFile)
   void importFiles(files, flow.screenToFlowCoordinate({ x: event.clientX, y: event.clientY }))
 }
@@ -879,8 +938,7 @@ async function syncGenerationNodes(canvasId?: number, incoming?: Awaited<ReturnT
       await nextTick()
       await flow.fitView({ nodes: added, maxZoom: 1, padding: .3, duration: 250 })
     }
-    const missingAssets = nodes.value.some(node => Object.values(node.data.outputs).some(output =>
-      typeof output.value !== 'string' && output.value.assetIds.some(id => !assets.value[id] && !unavailableAssets.has(id))))
+    const missingAssets = [...assetSources.value.keys()].some(id => !assets.value[id] && !unavailableAssets.has(id))
     if (missingAssets) await hydrateAssets()
   } catch (error) {
     if (canvasId === activeId.value && chatBusy.value) saveState.value = message(error)
@@ -1001,7 +1059,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
 </script>
 
 <template>
-  <main class="canvas-page" :class="{ 'library-page': homeMode }">
+  <main class="canvas-page" :class="{ 'library-page': homeMode, 'assets-open': assetPanelOpen, 'assets-focus': assetFocus }">
     <button v-if="homeMode" class="library-back" @click="returnToCanvases"><ArrowLeft :size="16" />返回首页</button>
     <header v-else class="canvas-topbar">
       <button type="button" class="canvas-brand" aria-label="返回首页" title="返回首页" @click="returnToCanvases">
@@ -1015,10 +1073,13 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
         <Pencil :size="15" />
       </Button>
       <span class="topbar-divider" />
-      <button type="button" class="topbar-link"><ShoppingBag :size="14" />资产管理</button>
+      <Button type="button" variant="ghost" size="sm" class="topbar-link" :aria-expanded="assetPanelOpen"
+        :aria-label="assetPanelOpen ? '关闭资产栏' : '资产管理'" @click="assetPanelOpen ? closeAssetLibrary() : openAssetLibrary()">
+        <X v-if="assetPanelOpen" /><template v-else><ShoppingBag />资产管理</template>
+      </Button>
       <span class="save-state" role="status" :class="{ failed: saveState.includes('失败') }">{{ uploadBusy ? '上传中…' : saveState }}</span>
     </header>
-    <div v-if="!homeMode" class="canvas-workspace" :class="{ 'hand-mode': handMode }" @contextmenu.prevent="contextMenu" @dblclick="($event.target as Element).closest('.vue-flow__pane') && contextMenu($event)" @pointerdown.capture="ignorePaneClick = false" @dragover.prevent="dragover" @drop.prevent="drop">
+    <div v-if="!homeMode" class="canvas-workspace" :style="gridStyle" :class="{ 'hand-mode': handMode }" @contextmenu.prevent="contextMenu" @dblclick="($event.target as Element).closest('.vue-flow__pane') && contextMenu($event)" @pointerdown.capture="ignorePaneClick = false" @dragover.prevent="dragover" @drop.prevent="drop">
       <VueFlow v-model:nodes="nodes" v-model:edges="edges" id="creative-canvas" :node-types="nodeTypes" :default-edge-options="defaultEdgeOptions" :min-zoom="0.2" :max-zoom="8" :pan-on-drag="handMode ? true : [1, 2]" :selection-mode="SelectionMode.Partial" :selection-key-code="!handMode" :select-nodes-on-drag="!handMode" :snap-to-grid="snapEnabled" :snap-grid="[16, 16]" :delete-key-code="null" :zoom-on-double-click="false" :zoom-on-scroll="false" pan-on-scroll zoom-activation-key-code="Control" :nodes-draggable="canEdit" :nodes-connectable="canEdit" :connect-on-click="false" :is-valid-connection="(connection) => resolveConnections(connection).length > 0" :class="{ 'edges-hidden': !showEdges }" @connect="connect" @connect-start="connectStart" @connect-end="connectEnd" @edge-click="({ event, edge }) => showEdgeDisconnect(event, edge.id)" @move-end="({ flowTransform }) => viewport = flowTransform" @pane-click="paneClick">
         <template #edge-simplebezier="edge"><CanvasConnection v-bind="edge" /></template>
         <template #connection-line="line">
@@ -1046,7 +1107,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
         <ElTooltip content="文本节点" placement="right"><Button variant="ghost" size="icon" aria-label="文本节点" @click="addNode('remote-textNode')"><Type /></Button></ElTooltip>
         <ElTooltip content="图片节点" placement="right"><Button variant="ghost" size="icon" aria-label="图片节点" @click="addNode('remote-imageGenerationNode')"><Image /></Button></ElTooltip>
         <ElTooltip content="视频节点" placement="right"><Button variant="ghost" size="icon" aria-label="视频节点" @click="addNode('remote-videoGenerationNode')"><Video /></Button></ElTooltip>
-        <ElTooltip content="素材库" placement="right"><Button variant="ghost" size="icon" aria-label="素材库" @click="pick()"><Folders /></Button></ElTooltip>
+        <ElTooltip content="资产管理" placement="right"><Button variant="ghost" size="icon" aria-label="画布资产栏" :aria-pressed="assetPanelOpen" @click="assetPanelOpen ? closeAssetLibrary() : openAssetLibrary()"><ShoppingBag /></Button></ElTooltip>
         <ElTooltip content="添加节点" placement="right">
           <Button class="add-tool" size="icon" aria-label="添加节点" @click="openCenterNodeMenu"><Plus /></Button>
         </ElTooltip>
@@ -1055,7 +1116,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
         </ElTooltip>
         <span class="divider" />
         <ElTooltip content="素材库" placement="right">
-          <Button variant="ghost" size="icon" aria-label="素材库" @click="pick()"><Folders /></Button>
+          <Button variant="ghost" size="icon" aria-label="素材库" :aria-pressed="assetPanelOpen" @click="assetPanelOpen ? closeAssetLibrary() : openAssetLibrary()"><Folders /></Button>
         </ElTooltip>
         <ElTooltip content="上传素材" placement="right">
           <Button variant="ghost" size="icon" aria-label="上传素材" :disabled="uploadBusy" @click="openUpload()"><Upload /></Button>
@@ -1110,7 +1171,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
       </div>
     </div>
     <div v-if="menu" class="canvas-menu" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" @click.stop>
-      <button @click="pick(undefined, menu?.position); menu = undefined"><Folders :size="16" />素材库</button>
+      <button @click="openAssetLibrary(); menu = undefined"><Folders :size="16" />素材库</button>
       <button @click="openUpload(menu?.position); menu = undefined"><Upload :size="16" />上传素材</button>
       <template v-if="canGroup || canUngroup">
         <span class="canvas-menu-divider" />
@@ -1124,6 +1185,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
       <p class="connection-menu-title">连接到节点</p>
       <button v-for="kind in connectionCandidates()" :key="kind.type" @click="addConnectedNode(kind.type)">{{ kind.label }}</button>
     </div>
+    <CanvasAssets v-if="assetPanelOpen" :key="activeId" :sources="assetSources" :assets="assets" :busy="loading || uploadBusy" :target="assetTarget"
+      @locate="locateAssets" @attach="attachChatAssets" @preview="previewLibraryAsset" @close="closeAssetLibrary" @drag-start="assetFocus = false" />
     <AssetPicker v-model:visible="pickerVisible" :max-select="pickerNode ? 1 : 20" allow-video @select="applyAssets($event, pickerPosition, pickerNode)" />
     <CanvasDirector v-if="directorNode && activeId" :canvas-id="activeId" :node="directorNode" :references="chatReferences"
       @close="directorNode = undefined" @captures="importFiles" />
@@ -1135,7 +1198,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
     />
     <AiChatPanel ref="chatPanel" v-model="chatPanelOpen" :canvas-id="homeMode ? homeCanvasId : activeId" :prepare-canvas="prepareChatCanvas" :references="chatReferences" :boards="boards" :rename-canvas="renameBoard" :delete-canvas="removeBoard" :create-canvas="createNamedBoard"
       :home-mode="homeMode" :home-loading="listLoading || loading || creating" :home-error="loadError" @select-canvas="homeCanvasId = $event"
-      @apply-prompt="applyOptimizedPrompt"
+      @apply-prompt="applyOptimizedPrompt" @assets-request="openAssetLibrary('chat')"
       @create-canvas="chatPanel?.openCreateCanvasDialog()" @open-canvas="openBoard" @canvas-changed="syncGenerationNodes" @busy-change="chatBusy = $event" />
     <Teleport to="body">
       <ElButton
@@ -1183,6 +1246,12 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
 .chat-toggle { position: fixed; z-index: 80; bottom: 16px; right: 16px; height: 42px; gap: 9px; padding: 0 18px; font-size: 13px; }
 .chat-toggle:hover, .chat-toggle[aria-expanded=true] { border-color: var(--color-border-strong); }
 .canvas-workspace { position: relative; width: 100%; height: 100%; min-height: 0; container-type: inline-size; }
+.assets-focus::before { content: ''; position: fixed; z-index: 60; inset: 0; pointer-events: none; background: rgba(var(--color-black-rgb), .52); backdrop-filter: blur(4px); }
+.assets-focus .canvas-assets { z-index: 70; }
+.assets-open { --assets-width: 320px; padding-left: var(--assets-width); }
+.assets-open .canvas-topbar { width: calc(var(--assets-width) - 32px); }
+.assets-open .topbar-link { margin-left: auto; }
+.assets-open .save-state { position: absolute; left: calc(100% + 32px); top: 8px; white-space: nowrap; }
 .canvas-workspace:not(.hand-mode) :deep(.vue-flow__pane:not(.dragging)),
 .canvas-workspace:not(.hand-mode) :deep(.vue-flow__node:not(.dragging)),
 .canvas-workspace:not(.hand-mode) :deep(.vue-flow__nodesselection-rect:not(.dragging)) { cursor: default; }
@@ -1275,7 +1344,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
 
 /* 参考图中的沉浸式工作台布局 */
 .canvas-page { background: var(--color-bg); }
-.canvas-workspace { background-color: var(--color-bg); background-image: radial-gradient(circle, rgba(255,255,255,.115) .65px, transparent .85px); background-size: 8px 8px; }
+.canvas-workspace { background-color: var(--color-bg); background-repeat: repeat; }
 :deep(.vue-flow__background) { opacity: .8; }
 .canvas-topbar { top: 10px; left: 16px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; backdrop-filter: none; gap: 10px; }
 .canvas-brand { width: 28px; height: 28px; border: 0; background: transparent; cursor: pointer; position: relative; }
@@ -1306,6 +1375,10 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
   .chat-toggle { bottom: 58px; right: 12px; }
 }
 @media (max-width: 800px) {
-  .topbar-link, .topbar-divider, .save-state { display: none; }
+  .topbar-divider, .save-state { display: none; }
+}
+@media (max-width: 760px) {
+  .assets-open { --assets-width: 100%; padding-left: 0; }
+  .assets-open .canvas-workspace { visibility: hidden; }
 }
 </style>

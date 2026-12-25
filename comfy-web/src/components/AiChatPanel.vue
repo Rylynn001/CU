@@ -16,7 +16,6 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuIte
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
 import { Confirmation, ConfirmationRequest, ConfirmationActions, ConfirmationAction } from '@/components/ai-elements/confirmation'
-import AssetPicker from '@/components/AssetPicker.vue'
 import type { ChatSubmitData, AIModel } from '@/types/ai-models'
 import type { CanvasReference, PromptOptimizationTarget } from '@/services/canvasGraph'
 import { uploadInputImage, type CanvasSummary } from '@/api/apiService'
@@ -28,7 +27,7 @@ import {
 } from '@/api/workflow'
 
 const props = defineProps<{ modelValue: boolean; canvasId?: number; prepareCanvas: (name?: string) => Promise<number | void>; references?: CanvasReference[]; boards?: CanvasSummary[]; homeMode?: boolean; homeLoading?: boolean; homeError?: string; renameCanvas?: (id: number, name: string) => Promise<void>; deleteCanvas?: (id: number) => Promise<void>; createCanvas?: (name: string) => Promise<void> }>()
-const emit = defineEmits<{ 'update:modelValue': [boolean]; 'canvas-changed': [number]; 'busy-change': [boolean]; 'select-canvas': [number | undefined]; 'open-canvas': [number]; 'create-canvas': []; 'apply-prompt': [target: PromptOptimizationTarget, prompt: string] }>()
+const emit = defineEmits<{ 'update:modelValue': [boolean]; 'canvas-changed': [number]; 'busy-change': [boolean]; 'select-canvas': [number | undefined]; 'open-canvas': [number]; 'create-canvas': []; 'apply-prompt': [target: PromptOptimizationTarget, prompt: string]; 'assets-request': [] }>()
 
 type ChatMessage = ConversationMessage & { steps?: string[]; failed?: boolean; stopped?: boolean; optimizedPrompt?: string }
 
@@ -83,7 +82,6 @@ const loadingSession = ref(false)
 const historyError = ref('')
 const activeTasks = ref<WorkflowTask[]>([])
 const selectedAssets = ref<ChatAsset[]>([])
-const assetPickerOpen = ref(false)
 const uploadInput = ref<HTMLInputElement>()
 const referenceItems = computed(() => {
   const items = new Map((optimizationTarget.value?.references ?? props.references ?? []).map(item => [item.id, item]))
@@ -298,6 +296,13 @@ function selectAssets(assets: Array<{ id: number; location: string; asset_type?:
     if (selectedAssets.value.some(s => s.id === a.id)) continue
     selectedAssets.value.push({ id: a.id, asset_type: a.asset_type === 'video' ? 'video' : 'picture', url: `/api/api-proxy/output/${a.location.split(/[/\\]/).pop()}` })
   }
+}
+
+function dropAssetReferences(event: DragEvent) {
+  const raw = event.dataTransfer?.getData('application/x-comfy-canvas-assets')
+  if (!raw) return
+  event.preventDefault()
+  try { selectAssets(JSON.parse(raw)) } catch { /* 忽略无效拖放数据 */ }
 }
 
 function openUpload() {
@@ -634,11 +639,12 @@ watch(() => [props.canvasId, props.homeMode] as const, async ([canvasId, homeMod
 
 
 onUnmounted(() => { stopProcessing(); if (taskPoller) clearInterval(taskPoller) })
-defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog, setPrompt: (text: string) => composer.value?.setPrompt(text) })
+defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog, setPrompt: (text: string) => composer.value?.setPrompt(text), addAssets: selectAssets })
 </script>
 
 <template>
-  <aside class="ai-panel" :class="{ open: modelValue || homeMode, 'home-mode': homeMode }" aria-label="若晴AI面板">
+  <aside class="ai-panel" :class="{ open: modelValue || homeMode, 'home-mode': homeMode }" aria-label="若晴AI面板"
+    @dragover.prevent @drop="dropAssetReferences">
     <header v-if="!homeMode" class="ai-panel-header">
       <div class="ai-panel-title">
         <AiBlobWarpAvatar class="panel-avatar" />
@@ -762,7 +768,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog
         :requires-skill="!!optimizationTarget"
         :context-usage="contextUsage"
         :references="referenceItems"
-        @assets="assetPickerOpen = true"
+        @assets="emit('assets-request')"
         @upload="openUpload"
         @stop="stopProcessing"
       >
@@ -903,7 +909,6 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog
       </DialogContent>
     </Dialog>
 
-    <AssetPicker v-model:visible="assetPickerOpen" :max-select="10 - selectedAssets.length" allow-video @select="selectAssets" />
   </aside>
 </template>
 
@@ -924,7 +929,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog
   width: min(400px, 100vw);
   display: flex;
   flex-direction: column;
-  background: #1b1b1c;
+  background: var(--color-gray-deep);
   border: 0;
   border-radius: 20px;
   z-index: 40;
@@ -1064,8 +1069,8 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog
 }
 .msg-bubble > p { white-space: pre-wrap; }
 .panel-msg[data-role="user"] .msg-bubble {
-  background: rgba(var(--color-info-rgb), 0.16);
-  border: 1px solid rgba(var(--color-info-rgb), 0.24);
+  background: var(--color-gray-pale);
+  border: 0;
   color: var(--color-text);
   border-bottom-right-radius: 4px;
 }
@@ -1104,11 +1109,12 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog
 .task-results a { display: block; }
 
 .ai-panel-input {
-  border-top: 1px solid var(--color-border);
   padding: 10px 12px 12px;
   flex-shrink: 0;
-  background: rgba(var(--color-surface-rgb), 0.6);
 }
+.ai-panel:not(.home-mode) .ai-panel-input :deep([data-slot="input-group"]) { border: 0 !important; background: var(--color-gray-deep); }
+.ai-panel:not(.home-mode) .ai-panel-input :deep(.mention-textarea) { background: var(--color-gray-deep); }
+.ai-panel:not(.home-mode) .ai-panel-input :deep(.el-textarea__inner) { background: var(--color-gray-deep) !important; }
 .ai-panel-input :deep(textarea) { min-height: 72px; padding: 12px 14px; font-size: 13px; }
 .ai-panel-input :deep(.composer-footnote) { margin-top: 7px; font-size: 10px; }
 .ai-panel-input :deep([data-slot="select-trigger"]) { max-width: 160px; }

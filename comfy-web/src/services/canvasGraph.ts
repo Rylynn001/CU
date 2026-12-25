@@ -85,6 +85,22 @@ function generateNodeId(): string {
   })
 }
 
+// 同一份资产只展示一次，定位时保留所有使用它的节点。
+export function canvasAssetNodes(nodes: CanvasNode[]) {
+  const result = new Map<number, CanvasNode[]>()
+  for (const node of nodes) {
+    const ids = new Set(node.data.inputAssetIds)
+    for (const output of Object.values(node.data.outputs)) {
+      if (typeof output.value !== 'string') output.value.assetIds.forEach(id => ids.add(id))
+    }
+    for (const id of ids) {
+      if (!result.has(id)) result.set(id, [])
+      result.get(id)!.push(node)
+    }
+  }
+  return result
+}
+
 export function canvasReferences(nodes: CanvasNode[], assets: Record<number, CanvasAsset>, edges?: CanvasEdge[], targetId?: string): CanvasReference[] {
   const seen = new Set<number>()
   const counters = { image: 0, video: 0 }

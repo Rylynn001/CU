@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { PaperclipIcon, UploadIcon, ArrowUpIcon, LoaderCircleIcon, SquareIcon } from '@lucide/vue'
+import { Expand, FolderClosed, UploadIcon, ArrowUpIcon, LoaderCircleIcon, SquareIcon } from '@lucide/vue'
+import { ElDialog, ElButton, ElTooltip } from 'element-plus'
 import { PromptInput, PromptInputTextarea, PromptInputFooter, PromptInputTools, PromptInputButton, PromptInputSubmit } from '@/components/ai-elements/prompt-input'
 import { usePromptInputProvider } from '@/components/ai-elements/prompt-input/context'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -26,6 +27,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ assets: []; upload: []; stop: [] }>()
 const root = ref<HTMLElement>()
 const modelId = ref<string>('')
+const promptExpanded = ref(false)
 watch(() => props.models, models => {
   if (!models.some(model => model.id === modelId.value)) modelId.value = models[0]?.id ?? ''
 }, { immediate: true })
@@ -41,7 +43,7 @@ function hasPrompt(text: string) {
 }
 const { textInput, setTextInput } = usePromptInputProvider({
   maxFiles: 0,
-  onError: () => ElMessage.info(props.previewOnly ? '当前仅支持文字草稿。' : '请通过回形针按钮引入参考资产。'),
+  onError: () => ElMessage.info(props.previewOnly ? '当前仅支持文字草稿。' : '请通过文件夹按钮引入参考资产。'),
   onSubmit: async ({ text }) => {
     if (props.previewOnly || props.isProcessing || (props.requiresSkill && !props.skillId) || !hasPrompt(text) || !selectedModel.value) {
       setTextInput(text)
@@ -76,19 +78,26 @@ defineExpose({ focus, setPrompt, selectedModel })
   <div ref="root" class="ai-elements ai-composer">
     <PromptInput :max-files="0">
       <slot name="attachments" />
-      <mediaReferenceInput v-if="!previewOnly" :model-value="textInput" :items="references" :show-references="false"
-        :disabled="isProcessing" placeholder="描述你的想法，输入 @ 引用画布素材…" @update:model-value="setTextInput" @keydown="onPromptKeydown" />
+      <div v-if="!previewOnly" class="composer-prompt">
+        <mediaReferenceInput :model-value="textInput" :items="references" :show-references="false"
+          :disabled="isProcessing" placeholder="描述你的想法，输入 @ 引用画布素材…" @update:model-value="setTextInput" @keydown="onPromptKeydown" />
+        <ElTooltip content="展开编辑提示词" placement="top">
+          <button type="button" class="expand-prompt" aria-label="展开编辑提示词" :disabled="isProcessing" @pointerdown.stop @mousedown.stop @click.stop="promptExpanded = true">
+            <Expand :size="15" aria-hidden="true" />
+          </button>
+        </ElTooltip>
+      </div>
       <PromptInputTextarea v-else aria-label="消息内容" placeholder="描述你的想法…" :disabled="isProcessing" />
       <PromptInputFooter v-if="$slots.workspace" class="composer-workspace-row">
         <PromptInputTools>
-          <PromptInputButton aria-label="引入参考资产" title="引入参考资产" :disabled="isProcessing || assetCount >= 10" @click="emit('assets')"><PaperclipIcon class="size-4" /></PromptInputButton>
+          <PromptInputButton aria-label="引入参考资产" title="引入参考资产" :disabled="isProcessing || assetCount >= 10" @click="emit('assets')"><FolderClosed class="size-4" /></PromptInputButton>
           <PromptInputButton aria-label="上传图片" title="上传图片" :disabled="isProcessing || assetCount >= 10" @click="emit('upload')"><UploadIcon class="size-4" /></PromptInputButton>
           <slot name="workspace" />
         </PromptInputTools>
       </PromptInputFooter>
       <PromptInputFooter class="composer-controls">
         <PromptInputTools class="composer-tools">
-          <PromptInputButton v-if="!previewOnly && !$slots.workspace" aria-label="引入参考资产" title="引入参考资产" :disabled="isProcessing || assetCount >= 10" @click="emit('assets')"><PaperclipIcon class="size-4" /></PromptInputButton>
+          <PromptInputButton v-if="!previewOnly && !$slots.workspace" aria-label="引入参考资产" title="引入参考资产" :disabled="isProcessing || assetCount >= 10" @click="emit('assets')"><FolderClosed class="size-4" /></PromptInputButton>
           <PromptInputButton v-if="!previewOnly && !$slots.workspace" aria-label="上传图片" title="上传图片" :disabled="isProcessing || assetCount >= 10" @click="emit('upload')"><UploadIcon class="size-4" /></PromptInputButton>
           <slot name="skills" />
           <div class="composer-model-context">
@@ -124,7 +133,13 @@ defineExpose({ focus, setPrompt, selectedModel })
         </PromptInputSubmit>
       </PromptInputFooter>
     </PromptInput>
-    <p v-if="previewOnly || !$slots.workspace" class="composer-hint composer-footnote">{{ previewOnly ? '当前为输入预览，内容不会发送。' : '回车发送 · 换行请按 Shift + 回车' }}</p>
+    <p v-if="previewOnly || !$slots.workspace" class="composer-hint composer-footnote">{{ previewOnly ? '当前为输入预览，内容不会发送。' : '以上内容均由AI生成' }}</p>
+    <ElDialog v-model="promptExpanded" title="编辑提示词" width="min(760px, 88vw)" append-to-body class="ai-chat-prompt-dialog" @keydown.stop>
+      <mediaReferenceInput v-model="textInput" class="expanded-prompt" :items="references" :disabled="isProcessing" :rows="12" />
+      <template #footer>
+        <ElButton :disabled="isProcessing" @click="promptExpanded = false">完成</ElButton>
+      </template>
+    </ElDialog>
   </div>
 </template>
 
@@ -135,6 +150,37 @@ defineExpose({ focus, setPrompt, selectedModel })
 .ai-composer :deep([data-slot="input-group"]) { overflow: visible; background: var(--color-surface); backdrop-filter: var(--glass-blur); border-radius: 16px; }
 .ai-composer :deep(.reference-input) { width: 100%; }
 .ai-composer :deep(textarea) { padding: 18px; font-size: 14px; }
+.ai-composer :deep(.mention-textarea-input .el-textarea__inner),
+.expanded-prompt :deep(.mention-textarea-input .el-textarea__inner) {
+  color: var(--color-text) !important;
+  -webkit-text-fill-color: var(--color-text) !important;
+}
+.composer-prompt { position: relative; width: 100%; min-width: 0; }
+.composer-prompt :deep(textarea) { padding-right: 42px; }
+.expand-prompt {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-faint);
+  cursor: pointer;
+  transition: color 140ms ease-out, background 140ms ease-out;
+}
+.expand-prompt:hover:not(:disabled) { color: var(--color-text); background: var(--color-gray-light); }
+.expand-prompt:disabled { opacity: .5; cursor: not-allowed; }
+.expand-prompt:focus-visible { outline: 2px solid var(--color-info); outline-offset: 2px; }
+:global(.ai-chat-prompt-dialog.el-dialog) { background: var(--color-gray-light) !important; }
+:global(.ai-chat-prompt-dialog .el-dialog__body) { padding: 12px 20px 16px !important; }
+.expanded-prompt :deep(.mention-textarea) { min-height: 280px; background: var(--color-gray-medium); }
+.expanded-prompt :deep(.reference-prompt .el-textarea__inner) { min-height: 280px !important; resize: vertical; background: transparent !important; }
 .composer-controls { min-width: 0; }
 .composer-tools { flex: 1; min-width: 0; flex-wrap: wrap; }
 .composer-model-context { display: flex; align-items: center; min-width: 0; flex: 1 1 140px; }

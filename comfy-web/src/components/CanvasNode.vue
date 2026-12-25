@@ -2,18 +2,19 @@
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow, type NodeProps } from '@vue-flow/core'
 import { ArrowUp, Box, ChevronDown, Expand, FileText, FolderOpen, Image, SlidersHorizontal, WandSparkles, Video, Loader2, Play, Plus } from '@lucide/vue'
-import { ElButton, ElInput, ElSelect, ElOption, ElInputNumber, ElSwitch, ElCard, ElDropdown, ElDropdownMenu, ElDropdownItem, ElSlider, ElPopover, ElDialog, ElTooltip } from 'element-plus'
-import { DEPTH_NODE_DEFAULTS, DIRECTOR_NODE, GROUP_NODE, canvasActionsKey, canvasReferences, type CanvasAsset, type CanvasNodeData } from '../services/canvasGraph'
+import { ElButton, ElInput, ElSelect, ElOption, ElInputNumber, ElSwitch, ElCard, ElSlider, ElPopover, ElDialog, ElTooltip } from 'element-plus'
+import { DEPTH_NODE_DEFAULTS, DIRECTOR_NODE, GROUP_NODE, canvasActionsKey, canvasReferences, type CanvasAsset, type CanvasNode, type CanvasNodeData } from '../services/canvasGraph'
 import mediaReferenceInput from './mediaReferenceInput.vue'
 import ChatSkillPicker from './ChatSkillPicker.vue'
 import SegmentedControl from './SegmentedControl.vue'
+import CanvasFavorite from './CanvasFavorite.vue'
 import { IMAGE_ASPECT_RATIOS, VIDEO_ASPECT_RATIOS } from '@/constants/aspectRatios'
 import { DEFAULT_CHAT_SKILLS, getChatSkills, type ChatSkill } from '@/api/workflow'
 
 const props = defineProps<NodeProps<CanvasNodeData>>()
 const actions = inject(canvasActionsKey)!
 const { updateNodeInternals, viewport, getNodes, getEdges } = useVueFlow()
-const references = computed(() => canvasReferences(getNodes.value, actions.assets.value, getEdges.value, props.id))
+const references = computed(() => canvasReferences(getNodes.value as CanvasNode[], actions.assets.value, getEdges.value, props.id))
 
 // 只有当前节点是唯一选中的生成节点时才显示参数面板
 const isParameterNode = computed(() => {
@@ -85,6 +86,11 @@ async function optimizePrompt() {
 const media = computed<CanvasAsset[]>(() => Object.values(props.data.outputs).flatMap(output =>
   typeof output.value === 'string' ? [] : output.value.assetIds.map(id => actions.assets.value[id] ?? { id, url: '', type: output.dataType === 'VIDEO' ? 'video' : 'image' })
 ))
+const favoriteAsset = computed(() => {
+  if (media.value.length) return media.value.length === 1 ? media.value[0] : undefined
+  if (isDepth.value) return depthInput.value
+  return undefined
+})
 
 function previewMedia(asset = media.value.find(item => item.url)) {
   if (!asset?.url) return
@@ -219,10 +225,6 @@ function resetHandle(event: PointerEvent) {
   element.style.removeProperty('--handleY')
 }
 
-function handleCommand(command: string) {
-  if (command === 'duplicate') actions.duplicate(props.id)
-  if (command === 'delete' && !busy.value) actions.remove(props.id)
-}
 </script>
 
 <template>
@@ -249,15 +251,7 @@ function handleCommand(command: string) {
         :title="`${data.label}（双击编辑名称）`"
         @dblclick.stop="editLabel"
       >{{ data.label }}</span>
-      <ElDropdown class="nodrag" trigger="click" placement="bottom-end" :show-timeout="0" :hide-timeout="0" @command="handleCommand">
-        <div class="node-menu-trigger">···</div>
-        <template #dropdown>
-          <ElDropdownMenu>
-            <ElDropdownItem command="duplicate">创建副本</ElDropdownItem>
-            <ElDropdownItem command="delete" :disabled="busy">移除节点</ElDropdownItem>
-          </ElDropdownMenu>
-        </template>
-      </ElDropdown>
+      <CanvasFavorite v-if="favoriteAsset?.url" :asset-id="favoriteAsset.id" />
     </header>
     <ElCard class="node-card" shadow="never" :body-style="{ padding: '8px' }">
       <div v-if="isDirector" class="node-empty">
@@ -273,7 +267,7 @@ function handleCommand(command: string) {
           </span>
         </div>
         <div v-if="media.length" class="node-media nopan">
-          <template v-for="asset in media" :key="asset.id">
+          <div v-for="asset in media" :key="asset.id" class="media-item">
             <div v-if="asset.url && asset.type === 'video'" class="node-video" @mouseenter="playVideoPreview" @mouseleave="pauseVideoPreview" @dblclick="openMediaPreview($event, asset)">
               <video :src="asset.url" muted playsinline preload="metadata" @loadedmetadata="refreshBounds" />
               <button v-if="!busy" type="button" class="node-video-play nodrag nopan" title="播放视频" aria-label="播放视频" @pointerdown.stop @mousedown.stop @click.stop="previewMedia(asset)">
@@ -282,7 +276,8 @@ function handleCommand(command: string) {
             </div>
             <img v-else-if="asset.url" :src="asset.url" alt="节点图片" draggable="false" @load="refreshBounds" @dblclick="openMediaPreview($event, asset)" />
             <div v-else class="media-missing">资产 {{ asset.id }} 暂不可用</div>
-          </template>
+            <div v-if="media.length > 1 && asset.url" class="media-favorite"><CanvasFavorite :asset-id="asset.id" /></div>
+          </div>
         </div>
       </div>
       <div v-else class="node-empty" :aria-label="isVideo ? '视频预览' : '图片预览'">
@@ -468,24 +463,6 @@ function handleCommand(command: string) {
   font-size: 13px;
   line-height: inherit;
 }
-.node-menu-trigger {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 4px;
-  color: var(--color-muted);
-  font-size: 16px;
-  letter-spacing: 1px;
-  cursor: pointer;
-  visibility: hidden;
-  flex-shrink: 0;
-}
-.canvas-node:hover .node-menu-trigger,
-.canvas-node.selected .node-menu-trigger { visibility: visible; }
-.node-menu-trigger:hover { color: var(--color-text); background: var(--color-surface-soft); }
-
 .node-card {
   transition: transform 180ms ease-out, border-color 160ms ease;
   border: 0;
@@ -562,6 +539,10 @@ function handleCommand(command: string) {
 
 .node-empty { height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 10px; color: #555; font-size: 13px; }
 .node-media { height: 100%; overflow: auto; display: grid; gap: 6px; }
+.media-item { position: relative; min-height: 100%; }
+.media-item:only-child { min-height: 0; }
+.media-item .node-video { height: 100%; }
+.media-favorite { position: absolute; top: 6px; right: 6px; transform: scale(var(--inverse-zoom)); transform-origin: top right; }
 .node-media img, .node-media video { display: block; width: 100%; height: 100%; object-fit: contain; }
 .node-video { position: relative; min-height: 0; }
 .node-video-play {

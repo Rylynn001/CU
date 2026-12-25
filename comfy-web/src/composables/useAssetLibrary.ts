@@ -1,6 +1,7 @@
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { authFetch, favoriteAsset } from '../api/apiService'
+import { cacheAssetFavoriteTags, setAssetFavoriteTag, type FavoriteTag } from './useAssetFavorites'
 
 export interface Asset {
   id: number
@@ -9,8 +10,29 @@ export interface Asset {
   tag?: number
 }
 
+export const savingFavorites = reactive(new Set<number>())
+export const favoriteChange = ref(0)
+
+export async function saveFavorite(id: number, tag: FavoriteTag) {
+  if (savingFavorites.has(id)) return false
+  savingFavorites.add(id)
+  try {
+    await favoriteAsset(id, tag)
+    setAssetFavoriteTag(id, tag)
+    favoriteChange.value++
+    ElMessage.success(tag === 0 ? '已取消收藏' : '已收藏')
+    return true
+  } catch {
+    ElMessage.error('操作失败')
+    return false
+  } finally {
+    savingFavorites.delete(id)
+  }
+}
+
 export function useAssetLibrary() {
   const assets = ref<Asset[]>([])
+  const search = ref('')
   const loading = ref(false)
   const loadingMore = ref(false)
   const activeFilter = ref<'all' | 'picture' | 'video'>('all')
@@ -29,12 +51,14 @@ export function useAssetLibrary() {
     try {
       const params = new URLSearchParams({ page: String(page), page_size: String(PAGE_SIZE) })
       if (activeFilter.value !== 'all') params.set('asset_type', activeFilter.value)
+      if (search.value) params.set('search', search.value)
       if (favoriteTag.value) params.set('tag', String(favoriteTag.value))
       const res = await authFetch(`/api/api-proxy/user/assets?${params}`)
       if (!res.ok) throw new Error('加载资产失败')
       const data = await res.json()
       // 快速切换颜色时，旧请求不能覆盖新筛选结果。
       if (id !== requestId) return
+      cacheAssetFavoriteTags(data.assets)
       assets.value = page === 1 ? data.assets : [...assets.value, ...data.assets]
       total.value = data.total
       currentPage.value = page
@@ -61,17 +85,12 @@ export function useAssetLibrary() {
     return loadAssets()
   }
 
-  async function setFavorite(asset: Asset, tag: 0 | 1 | 2 | 3 | 4) {
-    try {
-      await favoriteAsset(asset.id, tag)
-      asset.tag = tag
-      if (favoriteTag.value && tag !== favoriteTag.value) await loadAssets()
-      ElMessage.success(tag === 0 ? '已取消收藏' : '已收藏')
-    } catch {
-      ElMessage.error('操作失败')
-    }
+  async function setFavorite(asset: Asset, tag: FavoriteTag) {
+    if (!await saveFavorite(asset.id, tag)) return
+    asset.tag = tag
+    if (favoriteTag.value && tag !== favoriteTag.value) await loadAssets()
   }
 
-  return { assets, loading, loadingMore, activeFilter, favoriteTag, total, hasMore,
+  return { assets, search, loading, loadingMore, activeFilter, favoriteTag, total, hasMore,
     loadAssets, loadMore, setFilter, setFavoriteTag, setFavorite }
 }

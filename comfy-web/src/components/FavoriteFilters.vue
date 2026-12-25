@@ -1,10 +1,5 @@
-<script setup lang="ts">
-import { Heart } from '@lucide/vue'
-
-defineProps<{ tag: number }>()
-defineEmits<{ change: [tag: 1 | 2 | 3 | 4] }>()
-
-const colors = [
+<script lang="ts">
+export const favoriteColors = [
   { tag: 1, color: '#f43f5e', label: '红' },
   { tag: 2, color: '#eab308', label: '黄' },
   { tag: 3, color: '#22c55e', label: '绿' },
@@ -12,9 +7,16 @@ const colors = [
 ] as const
 </script>
 
+<script setup lang="ts">
+import { Heart } from '@lucide/vue'
+
+defineProps<{ tag: number }>()
+defineEmits<{ change: [tag: 1 | 2 | 3 | 4] }>()
+</script>
+
 <template>
   <button
-    v-for="c in colors" :key="c.tag" type="button" class="fav-filter-btn"
+    v-for="c in favoriteColors" :key="c.tag" type="button" class="fav-filter-btn"
     :class="{ active: tag === c.tag }" :style="{ color: c.color }"
     :aria-pressed="tag === c.tag" :aria-label="`${c.label}色收藏`" :title="`${c.label}色收藏`"
     @click="$emit('change', c.tag)"

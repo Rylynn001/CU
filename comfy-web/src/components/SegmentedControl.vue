@@ -144,8 +144,8 @@ const emit = defineEmits<{
 }
 
 .tabs button.active {
-  color: var(--color-white);
-  background: radial-gradient(ellipse 32px 38px at 100% 110%, var(--color-info), transparent), var(--color-raised);
+  color: var(--color-text);
+  background: var(--color-gray-pale);
 }
 
 .segmented-control button:disabled {

@@ -127,6 +127,7 @@ async def get_user_assets(
     asset_type: str = None,
     tag: int = None,
     favorite: str = None,
+    search: str = "",
     page: int = Query(1, ge=1)
 ):
     """获取用户资产列表"""
@@ -136,7 +137,7 @@ async def get_user_assets(
     # 转换favorite为bool
     favorite_bool = (favorite == '1')
 
-    assets, total = asset_repo.get_user_assets(user_id, asset_type, tag, favorite_bool, page, page_size)
+    assets, total = asset_repo.get_user_assets(user_id, asset_type, tag, favorite_bool, page, page_size, search.strip())
 
     return {'assets': assets, 'total': total, 'page': page, 'page_size': page_size}
 

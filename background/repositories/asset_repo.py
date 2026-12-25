@@ -11,7 +11,7 @@ def save_output_asset(location: str, user_id: int, asset_type: str) -> int:
     return asset_id
 
 
-def get_user_assets(user_id: int, asset_type: str | None, tag: int | None, favorite: bool, page: int, page_size: int):
+def get_user_assets(user_id: int, asset_type: str | None, tag: int | None, favorite: bool, page: int, page_size: int, search: str = ""):
     """获取用户资产列表"""
     offset = (page - 1) * page_size
     conditions = ['rfid = %s', 'deleted_at IS NULL']
@@ -24,6 +24,10 @@ def get_user_assets(user_id: int, asset_type: str | None, tag: int | None, favor
     if tag is not None:
         conditions.append('tag = %s')
         params.append(tag)
+
+    if search:
+        conditions.append("LOCATE(%s, SUBSTRING_INDEX(REPLACE(location, CHAR(92), '/'), '/', -1)) > 0")
+        params.append(search)
 
     if favorite:
         conditions.append('tag > 0')

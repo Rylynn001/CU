@@ -1,6 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { makeNode, validConnection, collectInputs, canvasReferences } from '../src/services/canvasGraph.ts'
+import { makeNode, validConnection, collectInputs, canvasReferences, canvasAssetNodes } from '../src/services/canvasGraph.ts'
+
+test('画布资产合并输入和多张输出，保留重复引用的节点，忽略文本和已移除的节点', () => {
+  const image = makeNode('remote-imageGenerationNode', { x: 0, y: 0 })
+  image.data.outputs.image = { dataType: 'IMAGE', value: { assetIds: [1, 2] } }
+  const depth = makeNode('remote-depthNode', { x: 400, y: 0 })
+  depth.data.inputAssetIds = [2, 2, 3]
+  const text = makeNode('remote-textNode', { x: 0, y: 400 })
+  text.data.outputs.text = { dataType: 'STRING', value: '4' }
+  const sources = canvasAssetNodes([image, depth, text])
+  assert.deepEqual([...sources.keys()], [1, 2, 3])
+  assert.deepEqual(sources.get(2), [image, depth])
+  assert.deepEqual([...canvasAssetNodes([depth]).keys()], [2, 3])
+})
 
 test('端口类型限制参考素材，拒绝自连接、重复连接和环路', () => {
   const image = makeNode('remote-imageGenerationNode', { x: 0, y: 0 })

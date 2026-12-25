@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Sparkles, RefreshCw, X } from '@lucide/vue'
+import { WandSparkles, RefreshCw, X } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuRadioGroup, DropdownMenuRadioItem } from '@/components/ui/dropdown-menu'
 import type { ChatSkill } from '@/api/workflow'
@@ -15,7 +15,7 @@ const selectedSkill = computed(() => props.skills.find(skill => skill.id === pro
     <DropdownMenu @update:open="open => { if (open) emit('refresh') }">
       <DropdownMenuTrigger as-child>
         <Button type="button" variant="ghost" size="sm" class="skill-trigger" :disabled="disabled" aria-label="选择技能" :title="selectedSkill ? `当前技能：${selectedSkill.name}` : '选择本轮对话使用的技能'" @pointerdown.stop @mousedown.stop @click.stop>
-          <Sparkles :size="14" /><span>{{ selectedSkill?.name || '技能' }}</span>
+          <WandSparkles :size="14" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent class="ai-elements skill-menu" align="end">
