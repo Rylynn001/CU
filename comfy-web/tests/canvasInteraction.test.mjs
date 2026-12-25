@@ -6,7 +6,7 @@ import ts from 'typescript'
 import { computed, markRaw, reactive, ref } from 'vue'
 import { DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, canvasAssetNodes, canvasReferences, collectInputs, makeNode, nodeKinds, seedanceTask, seedanceVersion, validConnection } from '../src/services/canvasGraph.ts'
 import { cacheAssetFavoriteTags } from '../src/composables/useAssetFavorites.ts'
-import { normalizeAspectRatioParameters } from '../src/constants/aspectRatios.ts'
+import { generationParameterFields, normalizeAspectRatioParameters } from '../src/constants/aspectRatios.ts'
 
 // 直接执行组件的脚本，隔离接口和挂载副作用，避免把处理逻辑复制到测试里。
 function loadSetup(path, bindings, names) {
@@ -34,14 +34,42 @@ function canvasSetup(extra = {}) {
     DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, collectInputs, canvasAssetNodes, canvasReferences, seedanceTask, seedanceVersion, cacheAssetFavoriteTags,
     useVueFlow: () => flow, CanvasNodeComponent: {}, CanvasGroupNode: {}, canvasActionsKey: Symbol(),
     useRouter: () => ({}),
+    getCurrentUserId: () => undefined, generationParameterFields,
     subscribeCanvasTasks: () => () => {},
     watch: noop, provide: noop, onMounted: noop, onBeforeUnmount: noop, onBeforeRouteLeave: noop,
     ...extra,
-  }, ['connectionPaths', 'connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'addNode', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'normalizeNode', 'syncModelParameters', 'run', 'assets', 'activeId', 'submitting', 'groupSelection', 'ungroupSelection', 'persistedNode', 'canUngroup', 'undo', 'redo', 'homeMode', 'paste', 'restoreNode', 'openPreview', 'stepPreview', 'previewAsset', 'previewItems', 'imageModels', 'videoModels'])
+  }, ['connectionPaths', 'connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'addNode', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'normalizeNode', 'syncModelParameters', 'run', 'assets', 'activeId', 'submitting', 'groupSelection', 'ungroupSelection', 'persistedNode', 'canUngroup', 'undo', 'redo', 'homeMode', 'paste', 'restoreNode', 'openPreview', 'stepPreview', 'closePreview', 'editingImage', 'saveEditedImage', 'previewAsset', 'previewItems', 'imageModels', 'videoModels', 'chatPanel', 'optimizePrompt'])
   setup.ready.value = true
   setup.nodes.value.push(makeNode('remote-imageGenerationNode', { x: 0, y: 0 }))
   return { ...setup, flow, window }
 }
+
+test('图片和视频的提交错误只显示在对应节点，重试时清除且不写入画布', async () => {
+  let actions
+  let fail = true
+  const canvas = canvasSetup({
+    provide: (_, value) => { actions = value },
+    trackCanvasTasks: () => {},
+    authFetch: async () => fail
+      ? new Response(JSON.stringify({ detail: '视频时长超出限制' }), { status: 400 })
+      : Response.json({ execution_id: 'exec', task_id: 'task', history_id: 1 }),
+  })
+  const [image] = canvas.nodes.value
+  const video = makeNode('remote-videoGenerationNode', { x: 400, y: 0 })
+  Object.assign(video.data, { model: '5', prompt: '天色变亮' })
+  canvas.nodes.value.push(video)
+  await canvas.run(image.id)
+  await canvas.run(video.id)
+  assert.equal(actions.submissionError(image.id), '请填写提示词或连接文本节点')
+  assert.equal(actions.submissionError(video.id), '视频时长超出限制')
+  assert.doesNotMatch(JSON.stringify(canvas.persistedNode(video)), /视频时长超出限制/)
+  fail = false
+  const retry = canvas.run(video.id)
+  assert.equal(actions.submissionError(video.id), undefined)
+  await retry
+  assert.equal(video.data.task.state, 'pending')
+  assert.equal(actions.submissionError(image.id), '请填写提示词或连接文本节点')
+})
 
 test('Seedance 2.5 根据实时连线提交参数，编辑和延长不覆盖手动设置', async () => {
   const requests = []
@@ -208,6 +236,67 @@ test('新图片生成节点优先使用配置完整的 GPT 图片模型', () => 
   assert.deepEqual(gemini.data.parameters, { aspect_ratio: '1:1', image_size: '2K' })
 })
 
+test('提交后按账号分别记住图片和视频设置，刷新后只应用于新节点', async () => {
+  const cache = new Map()
+  const setup = (userId = 1) => {
+    const canvas = canvasSetup({
+      getCurrentUserId: () => userId,
+      localStorage: { getItem: key => cache.get(key), setItem: (key, value) => cache.set(key, value) },
+      authFetch: async () => Response.json({ execution_id: 'exec', task_id: 'task', history_id: 1 }),
+      trackCanvasTasks: () => {},
+    })
+    canvas.imageModels.value = [{ id: 1, name: 'gpt-image-2' }, { id: 2, parameters: { fields: [
+      { key: 'quality', default: 'auto', options: ['auto', 'high'] }, { key: 'n', default: 1 },
+    ] } }]
+    canvas.videoModels.value = [{ id: 3 }, { id: 4, name: 'seedance-2.5', parameters: { fields: [
+      { key: 'duration', default: 8, min: 4 }, { key: 'audio', default: true },
+    ] } }]
+    return canvas
+  }
+  const canvas = setup()
+  const image = canvas.addNode('remote-imageGenerationNode')
+  const video = canvas.addNode('remote-videoGenerationNode')
+  const imageParams = { aspect_ratio: '4:3', quality: 'high', n: 2 }
+  const videoParams = { aspect_ratio: '9:16', duration: -1, audio: false }
+  Object.assign(image.data, { model: '2', prompt: '日出', parameters: imageParams, inputAssetIds: [9] })
+  Object.assign(video.data, { model: '4', prompt: '天色变亮', parameters: videoParams })
+  await canvas.run(image.id)
+  await canvas.run(video.id)
+  assert.deepEqual([...cache.values()].map(value => JSON.parse(value)), [
+    { model: '2', parameters: imageParams }, { model: '4', parameters: videoParams },
+  ])
+  const next = canvas.addNode(image.type)
+  next.data.parameters.n = 3
+  assert.equal(image.data.parameters.n, 2)
+  const refreshed = setup()
+  for (const original of [image, video]) {
+    const node = refreshed.addNode(original.type)
+    assert.equal(node.data.model, original.data.model)
+    assert.deepEqual(node.data.parameters, original.data.parameters)
+    assert.equal(node.data.prompt, '')
+    assert.equal(node.data.inputAssetIds, undefined)
+  }
+  assert.equal(setup(2).addNode(image.type).data.model, '1')
+  refreshed.imageModels.value[1].parameters.fields[0].options = ['auto', 'low']
+  assert.deepEqual(refreshed.addNode(image.type).data.parameters, { ...imageParams, quality: 'auto' })
+  refreshed.imageModels.value.pop()
+  assert.deepEqual(refreshed.addNode(image.type).data.parameters, { aspect_ratio: '1:1' })
+})
+
+test('缓存损坏或无法写入时仍能创建节点和提交任务', async () => {
+  const canvas = canvasSetup({
+    getCurrentUserId: () => 1,
+    localStorage: { getItem: () => '{', setItem: () => { throw new Error('存储已满') } },
+    authFetch: async () => Response.json({ execution_id: 'exec', task_id: 'task', history_id: 1 }),
+    trackCanvasTasks: () => {},
+  })
+  canvas.imageModels.value = [{ id: 1 }]
+  const node = canvas.addNode('remote-imageGenerationNode')
+  node.data.prompt = '日出'
+  await canvas.run(node.id)
+  assert.equal(node.data.task.state, 'pending')
+})
+
 test('画布先于模型列表加载时，保留已保存的图片参数', () => {
   const canvas = canvasSetup()
   const node = canvas.nodes.value[0]
@@ -334,6 +423,29 @@ test('画布拦截页面缩放，包括挂载在画布外的弹层，保留普�
   assert.equal(window.dispatchEvent(event), true)
 })
 
+test('图片和视频优化只读取所选模型的 description，缺失时不使用内部名称', async () => {
+  const canvas = canvasSetup()
+  canvas.activeId.value = 1
+  const descriptions = []
+  canvas.chatPanel.value = { startPromptOptimization: target => descriptions.push(target.modelDescription) }
+  canvas.imageModels.value = [{ id: '1', name: 'internal-image', description: 'GPT Image 2' }]
+  canvas.videoModels.value = [
+    { id: '2', name: 'internal-video-a', description: 'Seedance 2.0' },
+    { id: '3', name: 'internal-video-b', description: 'Seedance 2.5' },
+    { id: '4', name: 'internal-video-c', description: '' },
+  ]
+  const [image] = canvas.nodes.value
+  Object.assign(image.data, { model: '1', prompt: '日出' })
+  await canvas.optimizePrompt(image.id, 'gpt-image-2-style-library')
+  const video = makeNode('remote-videoGenerationNode', { x: 400, y: 0 })
+  canvas.nodes.value.push(video)
+  for (const model of ['2', '3', '4']) {
+    Object.assign(video.data, { model, prompt: '天色变亮' })
+    await canvas.optimizePrompt(video.id, 'seedance-prompt')
+  }
+  assert.deepEqual(descriptions, ['GPT Image 2', 'Seedance 2.0', 'Seedance 2.5', ''])
+})
+
 test('图片和视频节点未选技能时按节点类型优化，手选技能优先，反推允许空提示词', async () => {
   for (const type of ['remote-imageGenerationNode', 'remote-videoGenerationNode']) {
     const props = reactive({ id: 'target', type, data: makeNode(type, { x: 0, y: 0 }).data })
@@ -360,6 +472,39 @@ test('图片和视频节点未选技能时按节点类型优化，手选技能�
     await state.optimizePrompt()
     assert.deepEqual(requests.at(-1), ['target', 'image-prompt-reverse'])
   }
+})
+
+test('多图节点只显示当前图，关闭预览后保留选择，编辑只替换该图', async () => {
+  const canvas = canvasSetup({ uploadInputImage: async () => ({ id: 5, location: 'edited.png' }) })
+  canvas.activeId.value = 1
+  const node = canvas.nodes.value[0]
+  node.selected = true
+  const ids = [1, 2, 3, 4]
+  node.data.outputs.image = { dataType: 'IMAGE', value: { assetIds: ids } }
+  for (const id of ids) canvas.assets.value[id] = { id, type: 'image', url: '/' + id + '.png' }
+  const { displayedMedia, previewMedia, editableImage, favoriteAsset } = loadSetup('../src/components/CanvasNode.vue', {
+    computed, ref, defineProps: () => node, inject: () => ({ assets: canvas.assets, preview: canvas.openPreview }),
+    GROUP_NODE, canvasActionsKey: Symbol(), useVueFlow: () => ({ getNodes: canvas.nodes }), watch: () => {}, onBeforeUnmount: () => {},
+  }, ['displayedMedia', 'previewMedia', 'editableImage', 'favoriteAsset'])
+  const visibleIds = () => displayedMedia.value.map(item => item.id)
+  assert.deepEqual(visibleIds(), [1])
+  previewMedia()
+  canvas.stepPreview(1)
+  canvas.stepPreview(1)
+  canvas.closePreview()
+  assert.deepEqual(visibleIds(), [3])
+  assert.equal(editableImage.value.id, 3)
+  assert.equal(favoriteAsset.value.id, 3)
+  assert.deepEqual(node.data.outputs.image.value.assetIds, [1, 2, 3, 4])
+  previewMedia()
+  assert.equal(canvas.previewAsset.value.id, 3)
+  canvas.closePreview()
+  canvas.editingImage.value = { nodeId: node.id, asset: editableImage.value }
+  await canvas.saveEditedImage(new File([], 'edited.png'))
+  assert.deepEqual(visibleIds(), [5])
+  assert.deepEqual(node.data.outputs.image.value.assetIds, [1, 2, 5, 4])
+  node.data.outputs.image.value.assetIds = [4, 2]
+  assert.deepEqual(visibleIds(), [4])
 })
 
 test('多图预览从打开的图片开始循环切换，跳过不可用素材', () => {

@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { normalizeAspectRatioParameters } from '@/constants/aspectRatios'
+import { generationParameterFields, normalizeAspectRatioParameters } from '@/constants/aspectRatios'
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, watch, Teleport } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { VueFlow, useVueFlow, getBezierPath, SelectionMode, type Connection, type ConnectionLineProps, type OnConnectStartParams, type ViewportTransform, type GraphEdge } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { MiniMap } from '@vue-flow/minimap'
 import { ElButton, ElSelect, ElOption, ElMessage, ElDropdown, ElDropdownMenu, ElDropdownItem, ElInputNumber, ElTooltip } from 'element-plus'
-import { ArrowLeft, Box, Focus, Folders, Group, Hand, Image, Layers, Magnet, Map as MapIcon, MousePointer2, Network, Pencil, Plus, Redo2, ShoppingBag, Sparkles, Type, Undo2, Ungroup, Upload, Video, Workflow, X } from '@lucide/vue'
+import { Box, Focus, Folders, Group, Hand, Image, Layers, Magnet, Map as MapIcon, MousePointer2, Network, Pencil, Plus, Redo2, ShoppingBag, Sparkles, Type, Undo2, Ungroup, Upload, Video, Workflow } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import CanvasFrames from '../components/CanvasFrames.vue'
 import CanvasNodeComponent from '../components/CanvasNode.vue'
+import ImageEditor from '../components/ImageEditor.vue'
 import CanvasConnection from '../components/CanvasConnection.vue'
 import CanvasGroupNode from '../components/CanvasGroupNode.vue'
 import AssetPicker from '../components/AssetPicker.vue'
@@ -23,6 +24,7 @@ import { authFetch, createCanvas, deleteCanvas, generateCanvasDepth, getApiModel
 import { DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, canvasActionsKey, canvasAssetNodes, canvasReferences, collectInputs, makeNode, nodeKinds, seedanceTask, seedanceVersion, validConnection, type CanvasAsset, type CanvasNode, type CanvasEdge, type CanvasParameterValue, type PromptOptimizationTarget } from '../services/canvasGraph'
 import { arrangeCanvas } from '../services/arrangeCanvas'
 import { forgetCanvasTasks, refreshCanvasTasks, setActiveCanvas, subscribeCanvasTasks, trackCanvasTasks } from '../services/canvasTaskMonitor'
+import { getCurrentUserId } from '../utils/user'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/minimap/dist/style.css'
@@ -57,6 +59,7 @@ const assetFocus = ref(false)
 const unavailableAssets = new Set<number>()
 const previewItems = ref<CanvasAsset[]>([])
 const previewIndex = ref(0)
+const previewNodeId = ref<string>()
 const previewAsset = computed(() => previewItems.value[previewIndex.value])
 const imageModels = ref<ApiModel[]>([])
 const videoModels = ref<ApiModel[]>([])
@@ -67,6 +70,7 @@ const pickerNode = ref<string>()
 const pickerPosition = ref<{ x: number; y: number }>()
 const fileInput = ref<HTMLInputElement>()
 const uploadBusy = ref(false)
+const editingImage = ref<{ nodeId: string; asset: CanvasAsset }>()
 const creating = ref(false)
 const chatPanelOpen = ref(false)
 const chatPanel = ref<InstanceType<typeof AiChatPanel>>()
@@ -84,6 +88,7 @@ const homeMode = ref(true)
 const homeCanvasId = ref<number>()
 const listLoading = ref(true)
 const submitting = reactive(new Set<string>())
+const submissionErrors = reactive(new Map<string, string>())
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let saveQueue: Promise<void> = Promise.resolve()
 const savedSnapshot = ref('')
@@ -235,9 +240,48 @@ function syncModelParameters(node: CanvasNode, model?: ApiModel) {
   node.data.parameters = next
 }
 
+function generationSettingsKey(node: CanvasNode) {
+  const userId = getCurrentUserId()
+  if (userId == null) return
+  const type = node.type === 'remote-videoGenerationNode' ? 'video' : 'image'
+  return `canvas-generation-settings:${userId}:${type}`
+}
+
+function initializeGenerationNode(node: CanvasNode) {
+  const video = node.type === 'remote-videoGenerationNode'
+  const models = video ? videoModels.value : imageModels.value
+  const key = generationSettingsKey(node)
+  let saved: Pick<CanvasNode['data'], 'model' | 'parameters'> | undefined
+  if (key) {
+    try {
+      saved = JSON.parse(localStorage.getItem(key) || 'null')
+    } catch { /* 缓存不可用时沿用默认设置。 */ }
+  }
+  const remembered = models.find(item => String(item.id) === saved?.model)
+  const model = remembered ?? (video ? models[0] : models.find(item => item.name === 'gpt-image-2') ?? models[0])
+  node.data.model = String(model?.id ?? '')
+  const params = saved?.parameters
+  if (remembered && params && typeof params === 'object' && !Array.isArray(params)) {
+    // 模型配置可能已更新，失效的参数交给同步逻辑补默认值。
+    delete params.size
+    delete params.ratio
+    for (const field of generationParameterFields(video ? 'video' : 'image', remembered.parameters?.fields)) {
+      const value = params[field.key]
+      if (value === undefined) continue
+      if (video && field.key === 'duration' && value === -1 && seedanceVersion(remembered)) continue
+      if (field.options?.length && !field.options.some(option => String(option) === String(value))
+        || field.min !== undefined && Number(value) < field.min
+        || field.max !== undefined && Number(value) > field.max
+        || !['string', 'number', 'boolean'].includes(typeof value)) delete params[field.key]
+    }
+    node.data.parameters = params
+  }
+  syncModelParameters(node, model)
+}
+
 // Vue Flow 在首次测量前就会约束子节点，先用文档中的组尺寸计算边界。
 function restoreNode(node: CanvasNode) {
-  const data = node.data && typeof node.data === 'object' ? node.data : {}
+  const data: Partial<CanvasNode['data']> = node.data && typeof node.data === 'object' ? node.data : {}
   return {
     ...node, selected: false,
     data: {
@@ -346,6 +390,7 @@ async function openBoard(id: number, preparing = false) {
     if (disposed) return false
     ready.value = false
     unavailableAssets.clear()
+    submissionErrors.clear()
     nodes.value = (board.document.nodes as unknown as CanvasNode[]).map(restoreNode)
     nodes.value.forEach(normalizeNode)
     edges.value = board.document.edges as unknown as CanvasEdge[]
@@ -458,12 +503,7 @@ function addNode(type: string, position?: { x: number; y: number }, assetId?: nu
     const video = type === 'remote-videoNode'
     node.data.outputs[video ? 'video' : 'image'] = { dataType: video ? 'VIDEO' : 'IMAGE', value: { assetIds: [assetId] } }
   }
-  if (generating) {
-    const model = videoGeneration ? videoModels.value[0]
-      : imageModels.value.find(item => item.name === 'gpt-image-2') ?? imageModels.value[0]
-    node.data.model = String(model?.id ?? '')
-    syncModelParameters(node, model)
-  }
+  if (generating) initializeGenerationNode(node)
   nodes.value.forEach(item => { item.selected = false })
   node.selected = true
   nodes.value.push(node)
@@ -679,6 +719,7 @@ function remove(id: string) {
     ElMessage.warning('请等待节点生成完成后再移除')
     return
   }
+  submissionErrors.delete(id)
   if (target?.type === GROUP_NODE) detachGroups(new Set([id]))
   else nodes.value = nodes.value.filter(node => node.id !== id)
   edges.value = edges.value.filter(edge => edge.source !== id && edge.target !== id)
@@ -818,13 +859,44 @@ function upload(event: Event) {
   input.value = ''
 }
 
+async function saveEditedImage(file: File) {
+  const target = editingImage.value
+  const boardId = activeId.value
+  if (!target || !boardId || uploadBusy.value) return
+  uploadBusy.value = true
+  try {
+    const uploaded = await uploadInputImage(file)
+    if (activeId.value !== boardId || disposed || editingImage.value !== target) return
+    const node = nodes.value.find(item => item.id === target.nodeId)
+    const output = node?.data.outputs.image
+    if (!node || !output || typeof output.value === 'string' || !output.value.assetIds.includes(target.asset.id)) {
+      ElMessage.warning('节点图片已变化，请重新打开编辑器')
+      return
+    }
+    assets.value[uploaded.id] = {
+      id: uploaded.id, type: 'image',
+      url: `/api/api-proxy/output/${encodeURIComponent(uploaded.location.split(/[/\\]/).pop()!)}`,
+    }
+    rememberCurrentGraph()
+    output.value.assetIds = output.value.assetIds.map(id => id === target.asset.id ? uploaded.id : id)
+    if (node.data.activeImageId === target.asset.id) node.data.activeImageId = uploaded.id
+    if (node.data.executionId) node.data.editedImageExecutionId = node.data.executionId
+    pushHistory()
+    editingImage.value = undefined
+  } catch (error) {
+    ElMessage.error(message(error))
+  } finally {
+    uploadBusy.value = false
+  }
+}
+
 function isMediaFile(file: File | DataTransferItem) {
   return file.type.startsWith('image/') || file.type.startsWith('video/') ||
     (!file.type && 'name' in file && /\.(png|jpe?g|gif|webp|bmp|mp4|mov|avi|mkv|webm|flv|wmv)$/i.test(file.name))
 }
 
 function paste(event: ClipboardEvent) {
-  if (homeMode.value || !canEdit.value || previewAsset.value || directorNode.value || pickerVisible.value || event.defaultPrevented) return
+  if (homeMode.value || !canEdit.value || editingImage.value || previewAsset.value || directorNode.value || pickerVisible.value || event.defaultPrevented) return
   if ((event.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable],.ai-panel,[role="dialog"]')) return
   const files = Array.from(event.clipboardData?.files ?? []).filter(isMediaFile)
   if (!files.length) return
@@ -867,6 +939,7 @@ async function run(id: string) {
   const node = nodes.value.find(item => item.id === id)
   if (!node || !canEdit.value || submitting.has(id) || node.data?.task?.state === 'pending') return
   submitting.add(id)
+  submissionErrors.delete(id)
   try {
     const data = node.data!
     const input = collectInputs(id, nodes.value, edges.value)
@@ -896,19 +969,29 @@ async function run(id: string) {
     const prompt = [...input.texts, data.prompt].filter(Boolean).join('\n').trim()
     if (!prompt) throw new Error('请填写提示词或连接文本节点')
     if (!data.model) throw new Error('请选择模型')
+    const settingsKey = generationSettingsKey(node)
+    const settings = { model: data.model, parameters: { ...data.parameters } }
     const useTask = node.type === 'remote-videoGenerationNode' && seedanceVersion(modelForNode(node)) === '2.5'
     const parameters = useTask
-      ? seedanceTask(data.parameters, canvasReferences(nodes.value, assets.value, edges.value, id)).parameters
-      : data.parameters
+      ? seedanceTask(settings.parameters, canvasReferences(nodes.value, assets.value, edges.value, id)).parameters
+      : settings.parameters
     // inputAssetIds 还包含历史任务的素材，断开连线后不应再次发送。
     const assetIds = useTask ? input.assetIds : [...new Set([...input.assetIds, ...(data.inputAssetIds ?? [])])]
     await persist()
     const response = await authFetch(`/api/api-proxy/canvases/${activeId.value}/nodes/${id}/generate`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: Number(data.model), prompt, parameters, input_asset_ids: assetIds }),
+      body: JSON.stringify({ model: Number(settings.model), prompt, parameters, input_asset_ids: assetIds }),
     })
+    if (!response.ok) {
+      const { detail } = await response.json().catch(() => ({}))
+      throw new Error(typeof detail === 'string' && detail.trim() ? detail : '任务提交失败，请重试')
+    }
     const result = await response.json()
-    if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : '任务提交失败')
+    if (settingsKey) {
+      try {
+        localStorage.setItem(settingsKey, JSON.stringify(settings))
+      } catch { /* 存储已满或被禁用时不影响已提交的任务。 */ }
+    }
     data.executionId = result.execution_id
     data.task = { taskId: result.task_id, historyId: result.history_id, state: 'pending' }
     trackCanvasTasks(activeId.value!, name.value, nodes.value)
@@ -916,7 +999,9 @@ async function run(id: string) {
     await persist()
     void syncGenerationNodes(activeId.value)
   } catch (error) {
-    ElMessage.error(message(error))
+    const errorMessage = message(error)
+    if (node.type !== 'remote-depthNode' && node.data.task?.state !== 'pending') submissionErrors.set(id, errorMessage)
+    ElMessage.error(errorMessage)
     if (node.type !== 'remote-depthNode') void syncGenerationNodes(activeId.value)
   }
   finally { submitting.delete(id) }
@@ -926,15 +1011,19 @@ function mergeGenerationNodes(incoming: CanvasNode[], incomingEdges: CanvasEdge[
   const added: string[] = []
   const known = new Set<string>(savedSnapshot.value ? JSON.parse(savedSnapshot.value).document.nodes.map((node: CanvasNode) => node.id) : [])
   for (const rawServerNode of incoming) {
-    const serverNode = restoreNode(rawServerNode)
+      const serverNode = restoreNode(rawServerNode)
     const local = nodes.value.find(node => node.id === serverNode.id)
     if (!local) {
       // 已加载后被用户删除的节点不再补回；只补入助手新建的节点。
       if (!known.has(serverNode.id)) { nodes.value.push(serverNode); added.push(serverNode.id) }
     } else if (serverNode.data?.executionId) {
-      if (serverNode.data.executionId) local.data.executionId = serverNode.data.executionId
+      if (serverNode.data.executionId !== local.data.executionId) submissionErrors.delete(local.id)
+      local.data.executionId = serverNode.data.executionId
       if (serverNode.data.task) local.data.task = serverNode.data.task
-      if (serverNode.data.task?.state === 'completed') local.data.outputs = serverNode.data.outputs
+      // 本地编辑可能尚未自动保存，旧任务的轮询结果不能覆盖它。
+      if (serverNode.data.task?.state === 'completed' && local.data.editedImageExecutionId !== serverNode.data.executionId) {
+        local.data.outputs = serverNode.data.outputs
+      }
     }
   }
   const nodeIds = new Set(nodes.value.map(node => node.id))
@@ -968,6 +1057,10 @@ function contextMenu(event: MouseEvent) {
 }
 
 function keydown(event: KeyboardEvent) {
+  if (editingImage.value) {
+    if (event.key === 'Escape' && !uploadBusy.value) editingImage.value = undefined
+    return
+  }
   if (!canEdit.value || previewAsset.value || directorNode.value || pickerVisible.value) return
   if (event.key === 'Escape') { menu.value = undefined; connectionMenu.value = undefined }
   if ((event.target as HTMLElement).closest('input,textarea,select,[contenteditable="true"],.el-dialog,[role="dialog"]')) return
@@ -992,6 +1085,7 @@ async function optimizePrompt(id: string, skillId: string) {
   return !!await chatPanel.value?.startPromptOptimization({
     canvasId: activeId.value, nodeId: id, label: node.data.label, prompt: node.data.prompt,
     mediaType: node.type.includes('video') ? 'video' : 'image', parameters: { ...node.data.parameters },
+    modelDescription: modelForNode(node)?.description ?? '',
     references: canvasReferences(nodes.value, assets.value, edges.value, id),
   }, skillId)
 }
@@ -1006,14 +1100,26 @@ function applyOptimizedPrompt(target: PromptOptimizationTarget, prompt: string) 
   ElMessage.success('已应用到原节点提示词')
 }
 
-function openPreview(asset: CanvasAsset, images = [asset]) {
+function openPreview(asset: CanvasAsset, images = [asset], nodeId?: string) {
   previewItems.value = images
   previewIndex.value = images.findIndex(item => item.id === asset.id)
+  previewNodeId.value = nodeId
 }
 
 function stepPreview(direction: -1 | 1) {
   const count = previewItems.value.length
   if (count > 1) previewIndex.value = (previewIndex.value + direction + count) % count
+}
+
+function closePreview() {
+  const node = nodes.value.find(item => item.id === previewNodeId.value)
+  const output = node?.data.outputs.image?.value
+  const selected = previewAsset.value
+  if (node && output && typeof output !== 'string' && selected && output.assetIds.includes(selected.id)) {
+    node.data.activeImageId = selected.id
+  }
+  previewItems.value = []
+  previewNodeId.value = undefined
 }
 
 provide(canvasActionsKey, {
@@ -1031,9 +1137,15 @@ provide(canvasActionsKey, {
     syncModelParameters(node, modelForNode(node))
   },
   isSubmitting: id => submitting.has(id),
+  submissionError: id => submissionErrors.get(id),
   optimizePrompt,
   run: id => { void run(id) },
   pick,
+  editImage: (id, assetId) => {
+    if (!canEdit.value || uploadBusy.value) return
+    const asset = assets.value[assetId]
+    if (asset?.type === 'image' && asset.url) editingImage.value = { nodeId: id, asset }
+  },
   preview: openPreview,
   duplicate,
   remove,
@@ -1069,26 +1181,23 @@ onMounted(async () => {
   window.addEventListener('keydown', keydown)
   window.addEventListener('paste', paste)
   window.addEventListener('beforeunload', beforeUnload)
-  try {
-    boards.value = await listCanvases()
-  } catch (error) {
-    loadError.value = message(error)
-  } finally { listLoading.value = false }
+  // 打开画布前一并加载模型，避免刚新建的节点错过上次设置。
+  const [list, images, videos] = await Promise.allSettled([listCanvases(), getApiModels('image'), getApiModels('video')])
+  listLoading.value = false
   if (disposed) return
+  if (list.status === 'fulfilled') boards.value = list.value
+  else loadError.value = message(list.reason)
+  if (images.status === 'fulfilled') imageModels.value = images.value
+  if (videos.status === 'fulfilled') videoModels.value = videos.value
+  if (images.status === 'rejected' || videos.status === 'rejected') ElMessage.warning('部分模型加载失败，请刷新页面重试')
   await openCanvasFromRoute()
-  const results = await Promise.allSettled([getApiModels('image'), getApiModels('video')])
-  if (results[0].status === 'fulfilled') imageModels.value = results[0].value
-  if (results[1].status === 'fulfilled') videoModels.value = results[1].value
-  if (results.some(result => result.status === 'rejected')) ElMessage.warning('部分模型加载失败，请刷新页面重试')
-  nodes.value.forEach(normalizeNode)
 })
 onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTasks(); setActiveCanvas(); window.removeEventListener('keydown', keydown); window.removeEventListener('paste', paste); window.removeEventListener('beforeunload', beforeUnload); window.removeEventListener('wheel', preventBrowserZoom, { capture: true }) })
 </script>
 
 <template>
   <main class="canvas-page" :class="{ 'library-page': homeMode, 'assets-open': assetPanelOpen, 'assets-focus': assetFocus }">
-    <button v-if="homeMode" class="library-back" @click="returnToCanvases"><ArrowLeft :size="16" />返回首页</button>
-    <header v-else class="canvas-topbar">
+    <header v-if="!homeMode" class="canvas-topbar">
       <button type="button" class="canvas-brand" aria-label="返回首页" title="返回首页" @click="returnToCanvases">
         <span class="brand-swoosh" aria-hidden="true" />
       </button>
@@ -1099,11 +1208,12 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
         :disabled="loading || submitting.size > 0 || uploadBusy || chatBusy" @click="chatPanel?.openCanvasDialog('rename', activeBoard)">
         <Pencil :size="15" />
       </Button>
-      <span class="topbar-divider" />
-      <Button type="button" variant="ghost" size="sm" class="topbar-link" :aria-expanded="assetPanelOpen"
-        :aria-label="assetPanelOpen ? '关闭资产栏' : '资产管理'" @click="assetPanelOpen ? closeAssetLibrary() : openAssetLibrary()">
-        <X v-if="assetPanelOpen" /><template v-else><ShoppingBag />资产管理</template>
-      </Button>
+      <template v-if="!assetPanelOpen">
+        <span class="topbar-divider" />
+        <Button type="button" variant="ghost" size="sm" class="topbar-link" @click="openAssetLibrary()">
+          <ShoppingBag />资产管理
+        </Button>
+      </template>
       <span class="save-state" role="status" :class="{ failed: saveState.includes('失败') }">{{ uploadBusy ? '上传中…' : saveState }}</span>
     </header>
     <div v-if="!homeMode" class="canvas-workspace" :style="gridStyle" :class="{ 'hand-mode': handMode }" @contextmenu.prevent="contextMenu" @dblclick="($event.target as Element).closest('.vue-flow__pane') && contextMenu($event)" @pointerdown.capture="ignorePaneClick = false" @dragover.prevent="dragover" @drop.prevent="drop">
@@ -1215,13 +1325,15 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
     <CanvasAssets v-if="assetPanelOpen" :key="activeId" :sources="assetSources" :assets="assets" :busy="loading || uploadBusy" :target="assetTarget"
       @locate="locateAssets" @attach="attachChatAssets" @preview="previewLibraryAsset" @close="closeAssetLibrary" @drag-start="assetFocus = false" />
     <AssetPicker v-model:visible="pickerVisible" :max-select="pickerNode ? 1 : 20" allow-video @select="applyAssets($event, pickerPosition, pickerNode)" />
+    <ImageEditor v-if="editingImage" visible :image-src="editingImage.asset.url" :saving="uploadBusy"
+      confirm-label="保存到画布" @confirm="saveEditedImage" @cancel="editingImage = undefined" />
     <CanvasDirector v-if="directorNode && activeId" :canvas-id="activeId" :node="directorNode" :references="chatReferences"
       @close="directorNode = undefined" @captures="importFiles" />
     <MediaViewer
       :visible="!!previewAsset" :src="previewAsset?.url ?? ''" :type="previewAsset?.type"
       :autoplay="previewAsset?.type === 'video'" :asset-id="previewAsset?.id" bottom-nav
       :show-nav="previewItems.length > 1" :index-text="previewItems.length > 1 ? `${previewIndex + 1} / ${previewItems.length}` : ''"
-      @prev="stepPreview(-1)" @next="stepPreview(1)" @close="previewItems = []"
+      @prev="stepPreview(-1)" @next="stepPreview(1)" @close="closePreview"
     />
     <AiChatPanel ref="chatPanel" v-model="chatPanelOpen" :canvas-id="homeMode ? homeCanvasId : activeId" :prepare-canvas="prepareChatCanvas" :references="chatReferences" :boards="boards" :rename-canvas="renameBoard" :delete-canvas="removeBoard" :create-canvas="createNamedBoard"
       :home-mode="homeMode" :home-loading="listLoading || loading || creating" :home-error="loadError" @select-canvas="homeCanvasId = $event"
@@ -1245,9 +1357,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
 
 <style scoped>
 .canvas-page { position: relative; height: 100dvh; color: var(--color-text); }
-.library-page { height: auto; min-height: 100dvh; padding: 20px clamp(16px, 4vw, 52px) 64px; }
-.library-back { display: flex; align-items: center; gap: 6px; color: var(--color-muted); font-size: 14px; cursor: pointer; }
-.library-back:hover { color: var(--color-text); }
+.library-page { height: auto; min-height: 100dvh; padding: 24px 12px 64px; }
 .canvas-topbar, .canvas-controls, .chat-toggle {
   position: absolute;
   z-index: 20;
@@ -1276,9 +1386,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
 .assets-focus::before { content: ''; position: fixed; z-index: 60; inset: 0; pointer-events: none; background: rgba(var(--color-black-rgb), .52); backdrop-filter: blur(4px); }
 .assets-focus .canvas-assets { z-index: 70; }
 .assets-open { --assets-width: 320px; padding-left: var(--assets-width); }
-.assets-open .canvas-topbar { width: calc(var(--assets-width) - 32px); }
-.assets-open .topbar-link { margin-left: auto; }
-.assets-open .save-state { position: absolute; left: calc(100% + 32px); top: 8px; white-space: nowrap; }
+.assets-open .save-state { position: absolute; left: var(--assets-width); top: 8px; white-space: nowrap; }
 .canvas-workspace:not(.hand-mode) :deep(.vue-flow__pane:not(.dragging)),
 .canvas-workspace:not(.hand-mode) :deep(.vue-flow__node:not(.dragging)),
 .canvas-workspace:not(.hand-mode) :deep(.vue-flow__nodesselection-rect:not(.dragging)) { cursor: default; }

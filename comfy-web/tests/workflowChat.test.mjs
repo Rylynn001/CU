@@ -262,11 +262,12 @@ test('节点优化携带参数和局部素材，多轮追问后仅最终结果�
       : { ...response, reply: '已优化', optimized_prompt: '@图片1 人物缓慢转身，持续8秒' }
   })
   panel.availableModels.value = [{ id: '7' }]
-  const target = { canvasId: 1, nodeId: 'n1', label: '视频生成', prompt: '@图片1 人物转身', mediaType: 'video', parameters: { ratio: '16:9' },
+  const target = { canvasId: 1, nodeId: 'n1', label: '视频生成', prompt: '@图片1 人物转身', mediaType: 'video', modelDescription: 'Seedance 2.5', parameters: { ratio: '16:9' },
     references: [{ id: 19, type: 'image', label: '人物', mention: '@图片1', url: '/person.png' }] }
   assert.equal(await panel.startPromptOptimization(target, 'seedance-prompt'), true)
   assert.equal(requests[0].prompt_optimization, true)
   assert.equal(requests[0].skill_id, 'seedance-prompt')
+  assert.match(requests[0].message, /当前生成模型：Seedance 2\.5/)
   assert.match(requests[0].message, /16:9/)
   assert.deepEqual(requests[0].asset_ids, [19])
   assert.equal(panel.messages.value.at(-1).optimizedPrompt, undefined)
@@ -293,7 +294,7 @@ test('节点反推发送目标编号，未选技能不能启动，对话反推�
     ] }),
   })
   panel.availableModels.value = [{ id: '7' }]
-  const target = { canvasId: 1, nodeId: 'target', prompt: '', mediaType: 'image', parameters: {}, references: [] }
+  const target = { canvasId: 1, nodeId: 'target', prompt: '', mediaType: 'image', modelDescription: 'GPT Image 2', parameters: {}, references: [] }
   assert.equal(await panel.startPromptOptimization(target, ''), false)
   assert.equal(panel.optimizationTarget.value, undefined)
   assert.equal(requests.length, 0)
@@ -301,6 +302,7 @@ test('节点反推发送目标编号，未选技能不能启动，对话反推�
   assert.equal(requests[0].optimization_node_id, 'target')
   assert.equal(requests[0].skill_id, 'image-prompt-reverse')
   assert.match(requests[0].message, /上游参考图片反推提示词/)
+  assert.match(requests[0].message, /当前生成模型：GPT Image 2/)
   panel.createNewSession()
   await panel.handleSubmit({ ...submission, prompt: '请反推 @图片2 的提示词', skillId: 'image-prompt-reverse' })
   assert.deepEqual(requests[1].asset_ids, [28])
@@ -823,7 +825,9 @@ test('画布合并保留本地提示词和已删除节点，只补入新节点�
     { id: 'depth-node', data: { prompt: '', outputs: depthOutputs } },
   ])
   const savedSnapshot = ref(JSON.stringify({ document: { nodes: [{ id: 'existing' }, { id: 'depth-node' }, { id: 'deleted' }] } }))
-  const { mergeGenerationNodes } = loadScript(declaration.getText(script), { nodes, savedSnapshot }, ['mergeGenerationNodes'])
+  const { mergeGenerationNodes } = loadScript(declaration.getText(script), {
+    nodes, savedSnapshot, restoreNode: node => node, submissionErrors: new Map(),
+  }, ['mergeGenerationNodes'])
   const task = { taskId: 'task-1', historyId: 7, state: 'completed' }
   mergeGenerationNodes([
     { id: 'existing', data: { prompt: '旧提示词', executionId: 'exec-1', task, outputs: { image: { value: { assetIds: [9] } } } } },
@@ -836,6 +840,15 @@ test('画布合并保留本地提示词和已删除节点，只补入新节点�
   assert.equal(nodes.value[0].data.task.state, 'completed')
   assert.deepEqual(nodes.value[0].data.outputs.image.value.assetIds, [9])
   assert.deepEqual(nodes.value[1].data.outputs, depthOutputs)
+
+  nodes.value[0].data.editedImageExecutionId = 'exec-1'
+  nodes.value[0].data.outputs.image.value.assetIds = [17]
+  const result = { id: 'existing', data: { executionId: 'exec-1', task, outputs: { image: { value: { assetIds: [9] } } } } }
+  mergeGenerationNodes([result])
+  assert.deepEqual(nodes.value[0].data.outputs.image.value.assetIds, [17])
+  result.data.executionId = 'exec-2'
+  mergeGenerationNodes([result])
+  assert.deepEqual(nodes.value[0].data.outputs.image.value.assetIds, [9])
 })
 
 function executionTrace(events, processing = false, failed = false) {

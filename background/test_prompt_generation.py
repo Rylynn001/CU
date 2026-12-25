@@ -371,6 +371,29 @@ class GenerationApiTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('选择或上传图片，或连接上游图片节点', caught.exception.detail)
         client.chat.completions.create.assert_not_awaited()
 
+    async def test_reverse_optimization_uses_history_image_without_resubmitting(self):
+        document = {'nodes': [{'id': 'target', 'type': 'remote-imageGenerationNode', 'data': {}}], 'edges': []}
+        with TemporaryDirectory() as directory:
+            image_path = Path(directory) / 'reference.png'
+            Image.new('RGB', (24, 16), 'red').save(image_path)
+            asset = {'id': 19, 'asset_type': 'picture', 'rfid': 4, 'location': str(image_path)}
+            self.messages.append({'role': 'user', 'message': '请反推图片', 'asset_ids': [19], 'metadata': {'asset_mentions': {19: '@图片1'}}})
+            self.messages.append({'role': 'agent', 'message': '请确认风格。'})
+            client = client_for(ready('红色写实画面。'))
+            with patch.object(api, '_require_canvas', return_value={'document': json.dumps(document)}), \
+                    patch.object(api, 'refresh_tasks', return_value=[]), \
+                    patch('agents.services.chat_assets.asset_repo.get_assets_by_ids', return_value=[asset]) as lookup:
+                result = await self.chat(client, '写实风格', 80, prompt_optimization=True, optimization_node_id='target',
+                                         skill_id='image-prompt-reverse')
+            self.assertEqual(result.optimized_prompt, '红色写实画面。')
+            self.assertEqual(self.messages[-2]['asset_ids'], [])
+            self.assertEqual(self.messages[-2]['message'], '写实风格')
+            messages = client.chat.completions.create.await_args.kwargs['messages']
+            image_parts = [part for message in messages if message['role'] == 'user' and isinstance(message['content'], list)
+                           for part in message['content'] if part.get('image_url')]
+            self.assertEqual(len(image_parts), 1)
+            self.assertTrue(lookup.called)
+
 
 class ReverseSkillTest(unittest.TestCase):
     def test_skill_loads_complete_references_without_scripts(self):

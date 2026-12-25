@@ -240,10 +240,11 @@ async function startPromptOptimization(target: PromptOptimizationTarget, skillId
   emit('update:modelValue', true)
   await nextTick()
   composer.value?.setPrompt('')
+  const modelInfo = target.modelDescription ? `\n当前生成模型：${target.modelDescription}` : ''
   return await handleSubmit({
     prompt: skillId === 'image-prompt-reverse'
-      ? `请根据当前节点连接的上游参考图片反推提示词，只返回文字，不生成图片或视频。\n\n${target.prompt}`
-      : `请优化以下${target.mediaType === 'video' ? '视频' : '图片'}提示词。需要补充关键信息时先向我提问。\n当前节点参数：${JSON.stringify(target.parameters)}\n\n${target.prompt}`,
+      ? `请根据当前节点连接的上游参考图片反推提示词，只返回文字，不生成图片或视频。${modelInfo}\n\n${target.prompt}`
+      : `请优化以下${target.mediaType === 'video' ? '视频' : '图片'}提示词。需要补充关键信息时先向我提问。${modelInfo}\n当前节点参数：${JSON.stringify(target.parameters)}\n\n${target.prompt}`,
     skillId, model, useWebSearch: false, attachedFile: null,
   })
 }
@@ -747,16 +748,15 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog
         <p v-else-if="homeLoading" class="canvas-library-empty">正在加载画布…</p>
         <p v-else-if="!boards?.length" class="canvas-library-empty">还没有画布，点击下方「新建画布」开始创作。</p>
         <div class="canvas-library-grid">
-          <button type="button" class="canvas-library-card canvas-library-create" :disabled="isProcessing || loadingSession || homeLoading" @click="emit('create-canvas')">
-            <span class="canvas-library-icon"><PlusIcon :size="16" /></span>
+          <button type="button" class="canvas-library-main canvas-library-create" :disabled="isProcessing || loadingSession || homeLoading" @click="emit('create-canvas')">
+            <span class="canvas-library-preview"><PlusIcon :size="24" /></span>
             <span class="canvas-library-name">新建画布</span>
-            <span class="canvas-library-date">创建空白画布</span>
           </button>
           <div v-for="board in boards" :key="board.id" class="canvas-library-card">
             <button type="button" class="canvas-library-main" :disabled="isProcessing || loadingSession || homeLoading" @click="emit('open-canvas', board.id)">
-              <PanelsTopLeft class="canvas-library-board-icon" :size="19" />
+              <span class="canvas-library-preview"><PanelsTopLeft :size="19" /></span>
               <span class="canvas-library-name" :title="board.name">{{ board.name }}</span>
-              <span class="canvas-library-date">{{ formatTime(new Date(board.updated_at).toISOString()) }}更新</span>
+              <span class="canvas-library-date">{{ formatTime(new Date(board.updated_at).toISOString()) }}修改</span>
             </button>
             <CanvasActionMenu :board="board" :disabled="isProcessing || loadingSession || homeLoading"
               @open="emit('open-canvas', board.id)" @edit="openCanvasDialog" />
@@ -870,12 +870,10 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog
 .ai-panel.open { opacity: 1; visibility: visible; pointer-events: auto; transform: translateY(0) scale(1); }
 .ai-panel.home-mode {
   position: relative;
-  right: auto;
-  bottom: auto;
-  width: min(900px, 100%);
+  inset: auto;
+  width: 100%;
   height: auto;
   min-height: 0;
-  margin: 0 auto;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -885,6 +883,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog
 }
 .home-mode .ai-panel-messages { display: none; }
 .home-mode .ai-panel-input { border-top: 0; padding: 0; background: transparent; }
+.home-mode .ai-composer { max-width: 900px; margin: 0 auto; }
 .home-mode .ai-panel-input :deep([data-slot="input-group"]) { border: 1px solid var(--color-border); border-radius: 22px; background: var(--color-surface); }
 .home-mode .ai-panel-input :deep(textarea) { min-height: 138px; padding: 22px; border: 0; border-radius: 22px 22px 0 0; background: transparent; box-shadow: none; resize: none; font-size: 15px; }
 .home-mode .ai-panel-input :deep(.el-textarea__inner) { border: 0 !important; background: transparent !important; box-shadow: none !important; }
@@ -895,26 +894,22 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog
 .workspace-select:hover, .workspace-select:focus { background: var(--color-surface-soft); color: var(--color-text); }
 .workspace-select:disabled { cursor: default; opacity: .6; }
 .canvas-library:not(:first-of-type) { margin-top: 28px; }
-.canvas-library-head { display: flex; align-items: center; gap: 8px; margin: 10px 0 20px; color: var(--color-text); font-size: 16px; font-weight: 600; }
+.canvas-library-head { display: flex; align-items: center; gap: 8px; margin-bottom: 20px; color: var(--color-text); font-size: 16px; font-weight: 600; }
 .canvas-library-count { color: var(--color-muted); font-size: 11px; font-weight: 400; }
-.canvas-library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 8px; }
-.canvas-library-card { position: relative; isolation: isolate; min-width: 0; border: 0; border-radius: 16px; background: var(--color-gray-light); color: var(--color-text); transition: background-color .3s cubic-bezier(.2,.7,.2,1); }
-.canvas-library-card::after { position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: linear-gradient(180deg, transparent 48%, rgba(var(--color-black-rgb), .2) 70%, rgba(var(--color-black-rgb), .68) 100%); content: ''; opacity: .82; pointer-events: none; transition: opacity .3s cubic-bezier(.2,.7,.2,1); }
-.canvas-library-card:hover, .canvas-library-card:focus-within { background: var(--color-gray-pale); }
-.canvas-library-card:hover::after, .canvas-library-card:focus-within::after { opacity: 1; }
-.canvas-library-create { display: flex; aspect-ratio: 16 / 9; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font: inherit; cursor: pointer; }
-.canvas-library-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--color-white); color: var(--color-bg); }
-.canvas-library-board-icon { position: absolute; top: 50%; left: 50%; color: var(--color-muted); transform: translate(-50%, -50%); }
-.canvas-library-create:disabled, .canvas-library-main:disabled { opacity: .5; cursor: not-allowed; }
-.canvas-library-main { position: relative; display: flex; width: 100%; aspect-ratio: 16 / 9; flex-direction: column; border: 0; border-radius: inherit; padding: 16px 14px 32px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
-.canvas-library-main .canvas-library-name { position: absolute; z-index: 1; right: 38px; bottom: 13px; left: 14px; transition: transform .3s cubic-bezier(.2,.7,.2,1); }
-.canvas-library-main .canvas-library-date { position: absolute; z-index: 1; bottom: 13px; left: 14px; color: var(--color-text-soft); opacity: 0; transform: translateY(5px); transition: opacity .28s cubic-bezier(.2,.7,.2,1), transform .28s cubic-bezier(.2,.7,.2,1); }
-.canvas-library-card:hover .canvas-library-name, .canvas-library-main:focus-visible .canvas-library-name { transform: translateY(-19px); }
-.canvas-library-card:hover .canvas-library-date, .canvas-library-main:focus-visible .canvas-library-date { opacity: 1; transform: translateY(0); }
-.canvas-library-card :deep(.canvas-menu-trigger) { position: absolute; z-index: 2; right: 8px; bottom: 7px; width: 24px; height: 24px; opacity: 0; transform: translateY(5px); transition: opacity .28s cubic-bezier(.2,.7,.2,1), transform .28s cubic-bezier(.2,.7,.2,1); }
-.canvas-library-card:hover :deep(.canvas-menu-trigger), .canvas-library-card:focus-within :deep(.canvas-menu-trigger) { opacity: 1; transform: translateY(0); }
-.canvas-library-name { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 500; }
-.canvas-library-date, .canvas-library-empty { color: var(--color-muted); font-size: 11px; }
+.canvas-library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 24px 16px; }
+.canvas-library-card { position: relative; min-width: 0; }
+.canvas-library-main { display: flex; flex-direction: column; width: 100%; min-width: 0; padding: 0; border: 0; border-radius: var(--radius-sm); text-align: left; background: transparent; color: var(--color-text); cursor: pointer; }
+.canvas-library-preview { display: grid; width: 100%; aspect-ratio: 16 / 9; place-items: center; border-radius: var(--radius-sm); background: var(--color-gray-light); color: var(--color-faint); transition: background-color .2s; }
+.canvas-library-create .canvas-library-preview { background: var(--color-gray-medium); color: var(--color-muted); }
+.canvas-library-main:enabled:is(:hover, :focus-visible) .canvas-library-preview { background: var(--color-gray-pale); }
+.canvas-library-main:disabled { opacity: .5; cursor: not-allowed; }
+.canvas-library-card :deep(.canvas-menu-trigger) { position: absolute; top: 8px; right: 8px; }
+@media (hover: hover) {
+  .canvas-library-card:not(:hover, :focus-within) :deep(.canvas-menu-trigger[aria-expanded="false"]) { opacity: 0; }
+}
+.canvas-library-name { width: 100%; margin-top: 10px; padding: 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; line-height: 18px; }
+.canvas-library-date, .canvas-library-empty { color: var(--color-faint); font-size: 12px; }
+.canvas-library-date { margin: 2px 12px 0; line-height: 16px; }
 .canvas-library-empty { padding: 12px 0 4px; }
 
 .ai-panel-header {
@@ -1066,14 +1061,12 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog
 
 @media (max-width: 600px) {
   .ai-panel { top: 8px; right: 8px; bottom: 8px; width: calc(100vw - 16px); height: auto; border-radius: 18px; }
-  .ai-panel.home-mode { width: 100%; height: auto; border-radius: 0; }
   .ai-panel-input { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .ai-panel { transition: none; }
   .ai-panel-messages { scroll-behavior: auto; }
-  .canvas-library-card, .canvas-library-card::after, .canvas-library-main .canvas-library-name, .canvas-library-main .canvas-library-date, .canvas-library-card :deep(.canvas-menu-trigger) { transition: none; }
-  .canvas-library-card:is(:hover, :focus-within) { transform: none; }
+  .canvas-library-preview, .canvas-library-card :deep(.canvas-menu-trigger) { transition: none; }
   .task-spinner { animation: none; }
 }
 </style>

@@ -1,9 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
 import type { BoardMeta } from '../services/nodePanelStorage'
-
-const router = useRouter()
 
 const props = defineProps<{
   boards: BoardMeta[]
@@ -59,12 +56,6 @@ function submitRename() {
     <!-- 顶部 -->
     <header class="bs-header">
       <div class="bs-head-left">
-        <button class="btn-back" @click="router.push('/')">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-            <polyline points="15 18 9 12 15 6"/>
-          </svg>
-          首页
-        </button>
         <h1 class="bs-title">节点面板</h1>
         <p class="bs-desc">{{ boards.length }} 个工作区</p>
       </div>
@@ -159,26 +150,6 @@ function submitRename() {
   display: flex;
   flex-direction: column;
   gap: 4px;
-}
-.btn-back {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 6px 12px 6px 8px;
-  border-radius: 8px;
-  border: 1px solid rgba(var(--color-white-rgb), 0.1);
-  background: transparent;
-  color: rgba(var(--color-white-rgb), 0.45);
-  font-size: 12px;
-  cursor: pointer;
-  transition: all 0.2s;
-  align-self: flex-start;
-  margin-bottom: 8px;
-}
-.btn-back:hover {
-  background: rgba(var(--color-white-rgb), 0.06);
-  color: rgba(var(--color-white-rgb), 0.8);
-  border-color: rgba(var(--color-white-rgb), 0.2);
 }
 .bs-title {
   font-size: 26px;

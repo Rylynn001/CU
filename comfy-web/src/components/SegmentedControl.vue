@@ -32,6 +32,7 @@ const emit = defineEmits<{
       @click="emit('update:modelValue', option.value)"
     >
       <span v-if="showRatioShapes" class="ratio-shape" :class="{ automatic: option.value === 'auto' }" :style="ratioShapeStyle(option)" aria-hidden="true" />
+      <slot name="icon" :value="option.value" />
       {{ option.label }}
     </button>
   </div>

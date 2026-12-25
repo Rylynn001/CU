@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow, type NodeProps } from '@vue-flow/core'
-import { ArrowUp, Box, ChevronDown, Expand, FileText, FolderOpen, Image, SlidersHorizontal, WandSparkles, Video, Loader2, Play, Plus } from '@lucide/vue'
+import { ArrowUp, Box, ChevronDown, CircleAlert, Expand, FileText, FolderOpen, Image, Pencil, SlidersHorizontal, WandSparkles, Video, Loader2, Play, Plus } from '@lucide/vue'
 import { ElButton, ElInput, ElSelect, ElOption, ElInputNumber, ElSwitch, ElCard, ElSlider, ElPopover, ElDialog, ElTooltip } from 'element-plus'
 import { DEPTH_NODE_DEFAULTS, DIRECTOR_NODE, GROUP_NODE, canvasActionsKey, canvasReferences, seedanceTask, seedanceVersion, type CanvasAsset, type CanvasNode, type CanvasNodeData } from '../services/canvasGraph'
 import mediaReferenceInput from './mediaReferenceInput.vue'
@@ -16,8 +16,8 @@ const actions = inject(canvasActionsKey)!
 const { updateNodeInternals, viewport, getNodes, getEdges } = useVueFlow()
 const references = computed(() => canvasReferences(getNodes.value as CanvasNode[], actions.assets.value, getEdges.value, props.id))
 
-// 只有当前节点是唯一选中的生成节点时才显示参数面板
-const isParameterNode = computed(() => {
+const isSingleSelected = computed(() => {
+  if (!props.selected) return false
   const selected = getNodes.value.filter(n => n.selected && n.type !== GROUP_NODE)
   if (selected.length !== 1) return false
   return selected[0]?.id === props.id
@@ -29,6 +29,11 @@ const isVideo = computed(() => props.type.includes('video'))
 const isText = computed(() => props.type === 'remote-textNode')
 const isDirector = computed(() => props.type === DIRECTOR_NODE)
 const busy = computed(() => props.data.task?.state === 'pending' || actions.isSubmitting(props.id))
+const generationError = computed(() => {
+  if (busy.value) return ''
+  const task = props.data.task
+  return actions.submissionError(props.id) || task?.error?.trim() || (task?.state === 'failed' ? '请重试' : '')
+})
 const depthInput = computed(() => references.value[0] ?? actions.assets.value[props.data.inputAssetIds?.[0] ?? 0])
 const models = computed(() => isVideo.value ? actions.videoModels.value : actions.imageModels.value)
 const selectedModel = computed(() => models.value.find(model => String(model.id) === String(props.data.model)))
@@ -103,16 +108,27 @@ async function optimizePrompt() {
 const media = computed<CanvasAsset[]>(() => Object.values(props.data.outputs).flatMap(output =>
   typeof output.value === 'string' ? [] : output.value.assetIds.map(id => actions.assets.value[id] ?? { id, url: '', type: output.dataType === 'VIDEO' ? 'video' : 'image' })
 ))
+const previewImages = computed(() => media.value.filter(item => item.type === 'image' && item.url))
+const activeImageIndex = computed(() => Math.max(0, previewImages.value.findIndex(item => item.id === props.data.activeImageId)))
+const displayedMedia = computed(() => {
+  if (media.value.length < 2 || !props.data.outputs.image) return media.value
+  return [previewImages.value[activeImageIndex.value] ?? media.value[0]!]
+})
+const editableImage = computed(() => {
+  if (!isSingleSelected.value || !props.data.outputs.image) return
+  const asset = displayedMedia.value[0]
+  return asset?.type === 'image' && asset.url ? asset : undefined
+})
 const favoriteAsset = computed(() => {
-  if (media.value.length) return media.value.length === 1 ? media.value[0] : undefined
+  if (displayedMedia.value.length) return displayedMedia.value.length === 1 ? displayedMedia.value[0] : undefined
   if (isDepth.value) return depthInput.value
   return undefined
 })
 
-function previewMedia(asset = media.value.find(item => item.url)) {
+function previewMedia(asset = displayedMedia.value.find(item => item.url)) {
   if (!asset?.url) return
-  const images = asset.type === 'image' ? media.value.filter(item => item.type === 'image' && item.url) : undefined
-  actions.preview(asset, images)
+  const images = asset.type === 'image' ? previewImages.value : undefined
+  actions.preview(asset, images, images && images.length > 1 ? props.id : undefined)
 }
 
 function openMediaPreview(event: MouseEvent, asset: CanvasAsset) {
@@ -275,6 +291,10 @@ function resetHandle(event: PointerEvent) {
         :title="`${data.label}（双击编辑名称）`"
         @dblclick.stop="editLabel"
       >{{ data.label }}</span>
+      <ElButton v-if="editableImage" class="node-edit-image nodrag nopan" size="small" :disabled="busy"
+        @pointerdown.stop @mousedown.stop @dblclick.stop @click.stop="actions.editImage(id, editableImage.id)">
+        <Pencil :size="13" aria-hidden="true" />编辑图片
+      </ElButton>
       <CanvasFavorite v-if="favoriteAsset?.url" :asset-id="favoriteAsset.id" />
     </header>
     <ElCard class="node-card" shadow="never" :body-style="{ padding: '8px' }">
@@ -290,26 +310,34 @@ function resetHandle(event: PointerEvent) {
             {{ media.length ? '正在重新生成' : isDepth ? '正在生成深度图' : isVideo ? '正在生成视频' : '正在生成图片' }}
           </span>
         </div>
-        <div v-if="media.length" class="node-media nopan">
-          <div v-for="asset in media" :key="asset.id" class="media-item">
+        <div v-if="displayedMedia.length" class="node-media nopan">
+          <div v-for="asset in displayedMedia" :key="asset.id" class="media-item">
             <div v-if="asset.url && asset.type === 'video'" class="node-video" @mouseenter="playVideoPreview" @mouseleave="pauseVideoPreview" @dblclick="openMediaPreview($event, asset)">
               <video :src="asset.url" muted playsinline preload="metadata" @loadedmetadata="refreshBounds" />
               <button v-if="!busy" type="button" class="node-video-play nodrag nopan" title="播放视频" aria-label="播放视频" @pointerdown.stop @mousedown.stop @click.stop="previewMedia(asset)">
               <Play :size="16" fill="currentColor" aria-hidden="true" />
               </button>
             </div>
-            <img v-else-if="asset.url" :src="asset.url" alt="节点图片" draggable="false" @load="refreshBounds" @dblclick="openMediaPreview($event, asset)" />
+            <img v-else-if="asset.url" :src="asset.url" alt="节点图片" draggable="false"
+              @load="refreshBounds" @dblclick="openMediaPreview($event, asset)" />
             <div v-else class="media-missing">资产 {{ asset.id }} 暂不可用</div>
-            <div v-if="media.length > 1 && asset.url" class="media-favorite"><CanvasFavorite :asset-id="asset.id" /></div>
+            <ElButton v-if="previewImages.length > 1" class="image-count nodrag nopan" size="small"
+              title="查看全部图片" aria-label="查看全部图片" @pointerdown.stop @mousedown.stop @dblclick.stop @click.stop="previewMedia(asset)">
+              {{ activeImageIndex + 1 }} / {{ previewImages.length }}
+            </ElButton>
+            <div v-if="displayedMedia.length > 1 && asset.url" class="media-favorite"><CanvasFavorite :asset-id="asset.id" /></div>
           </div>
         </div>
       </div>
-      <div v-else class="node-empty" :aria-label="isVideo ? '视频预览' : '图片预览'">
+      <div v-else-if="!generationError" class="node-empty" :aria-label="isVideo ? '视频预览' : '图片预览'">
         <component :is="isVideo ? Video : Image" :size="20" :stroke-width="1.5" aria-hidden="true" />
         <span v-if="isDepth">{{ depthInput?.type === 'video' ? '已选择视频' : depthInput ? '已选择图片' : '连接图片或视频' }}</span>
       </div>
-      <p v-if="!busy && data.task?.error" class="node-error" role="alert">{{ data.task.error }}</p>
-      <p v-if="!busy && data.task?.warning" class="node-error node-warning" role="status">{{ data.task.warning }}</p>
+      <div v-if="generationError" class="node-error nowheel" role="alert" @dblclick.stop>
+        <strong><CircleAlert :size="16" aria-hidden="true" />{{ isVideo ? '视频' : '图片' }}生成失败</strong>
+        {{ generationError }}
+      </div>
+      <p v-else-if="!busy && data.task?.warning" class="node-error node-warning nowheel" role="status">{{ data.task.warning }}</p>
       <div v-if="!isDepth && !generating && !isText && !isDirector" class="nodrag node-footer">
         <ElButton size="small" circle aria-label="选择素材" title="选择素材" @click="actions.pick(id)"><FolderOpen :size="15" aria-hidden="true" /></ElButton>
       </div>
@@ -342,7 +370,7 @@ function resetHandle(event: PointerEvent) {
         <span class="handle-affordance"><Plus class="handle-icon" :size="12" :stroke-width="1.5" aria-hidden="true" /></span>
       </Handle>
     </template>
-    <section v-if="generating && isParameterNode" class="node-composer nodrag nopan nowheel" @keydown.stop @dblclick.stop>
+    <section v-if="generating && isSingleSelected" class="node-composer nodrag nopan nowheel" @keydown.stop @dblclick.stop>
       <div class="composer-options">
         <div class="composer-skill"><span class="composer-option-icon"><WandSparkles :size="22" /></span><ChatSkillPicker v-model="selectedSkillId" show-label :skills="skills" :loading="skillsLoading" :error="skillsError" :disabled="busy" @refresh="loadSkills" /></div>
         <button type="button" class="composer-option" :disabled="!canOptimizePrompt" :title="selectedSkillId ? '使用所选技能优化提示词' : isVideo ? '使用视频提示词技能优化' : '使用图片提示词技能优化'" @click="optimizePrompt"><span class="composer-option-icon"><component :is="isVideo ? Video : Image" :size="22" /></span><span>优化提示词</span></button>
@@ -357,7 +385,7 @@ function resetHandle(event: PointerEvent) {
       </div>
       <div class="composer-head">
         <div class="composer-references">
-          <button v-for="reference in references" :key="reference.id" type="button" class="composer-reference" :disabled="busy || !reference.url" :title="`${reference.mention} · ${reference.label}`" :aria-label="`预览${reference.label} ${reference.mention}`" @pointerdown.stop @mousedown.stop @click.stop="previewMedia(reference)">
+          <button v-for="reference in references" :key="reference.id" type="button" class="composer-reference" :disabled="busy || !reference.url" :title="`${reference.mention} · ${reference.label}`" :aria-label="`预览${reference.label} ${reference.mention}`" @pointerdown.stop @mousedown.stop @click.stop="actions.preview(reference)">
             <span class="composer-reference-image" :style="{ backgroundImage: reference.url ? `url(${reference.url})` : undefined }" aria-hidden="true" />
             <span>{{ reference.mention }}</span>
           </button>
@@ -428,7 +456,7 @@ function resetHandle(event: PointerEvent) {
         <ElButton :disabled="busy" @click="promptExpanded = false">完成</ElButton>
       </template>
     </ElDialog>
-    <section v-if="isDepth && isParameterNode" class="node-settings nodrag nopan nowheel" @keydown.stop @dblclick.stop>
+    <section v-if="isDepth && isSingleSelected" class="node-settings nodrag nopan nowheel" @keydown.stop @dblclick.stop>
       <div class="settings-grid">
         <label><span class="depth-slider-label"><span>处理分辨率（112–1008）</span><ElInputNumber class="depth-slider-value" :model-value="Number(parameterValue('process_res', DEPTH_NODE_DEFAULTS.process_res))" :min="112" :max="1008" :step="8" :precision="0" :controls="false" :disabled="busy" aria-label="处理分辨率数值" @update:model-value="setParameter('process_res', $event ?? undefined)" /></span>
           <ElSlider :model-value="Number(parameterValue('process_res', DEPTH_NODE_DEFAULTS.process_res))" :min="112" :max="1008" :step="8" :show-tooltip="false"
@@ -477,6 +505,19 @@ function resetHandle(event: PointerEvent) {
   line-height: 20px;
 }
 .node-kind-icon { flex-shrink: 0; color: #666; }
+.node-header .node-edit-image {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  border: 0;
+  background: var(--color-gray-deep);
+  color: var(--color-white);
+}
+.node-edit-image svg { margin-right: 4px; }
+.node-edit-image:hover:not(:disabled) { box-shadow: 0 2px 8px rgba(var(--color-black-rgb), .5); }
+.node-edit-image:focus-visible { outline: 2px solid var(--color-info); outline-offset: 2px; }
+.node-edit-image:disabled { opacity: .5; }
 .node-name {
   flex: 1;
   min-width: 0;
@@ -510,6 +551,8 @@ function resetHandle(event: PointerEvent) {
   overflow: hidden;
 }
 .node-card :deep(.el-card__body) { height: 100%; padding: 0 !important; }
+.node-card:has(.node-error) :deep(.el-card__body) { display: flex; flex-direction: column; }
+.node-card:has(.node-error) :is(.node-preview, .node-empty) { min-height: 0; flex: 1; }
 .node-card::after { content: ''; position: absolute; inset: calc(-4px * var(--inverse-zoom)); border: calc(1px * var(--inverse-zoom)) solid #444; border-radius: calc(8px * var(--inverse-zoom)); opacity: 0; pointer-events: none; transition: opacity 160ms ease, border-color 160ms ease; }
 .canvas-node:hover .node-card::after { opacity: .7; }
 .canvas-node.selected .node-card::after { opacity: 1; border-color: #a6a6ac; box-shadow: 0 0 0 2px #ffffff0c; }
@@ -580,6 +623,17 @@ function resetHandle(event: PointerEvent) {
 .media-item:only-child { min-height: 0; }
 .media-item .node-video { height: 100%; }
 .media-favorite { position: absolute; top: 6px; right: 6px; transform: scale(var(--inverse-zoom)); transform-origin: top right; }
+.media-item .image-count {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  transform: scale(var(--inverse-zoom));
+  transform-origin: bottom right;
+  border: 0;
+  background: var(--color-gray-medium);
+  color: var(--color-white);
+}
+.image-count:is(:hover, :focus-visible) { background: var(--color-gray-pale); }
 .node-media img, .node-media video { display: block; width: 100%; height: 100%; object-fit: contain; }
 .node-video { position: relative; min-height: 0; }
 .node-video-play {
@@ -604,7 +658,21 @@ function resetHandle(event: PointerEvent) {
 .media-missing { padding: 30px 10px; color: var(--color-muted); font-size: 12px; }
 .node-footer { position: absolute; right: 8px; bottom: 8px; display: flex; justify-content: flex-end; opacity: 0; }
 .canvas-node:hover .node-footer, .canvas-node.selected .node-footer, .node-footer:focus-within { opacity: 1; }
-.node-error { color: var(--color-danger); font-size: 12px; padding: 8px; overflow-wrap: anywhere; }
+.node-error {
+  flex: none;
+  max-height: 45%;
+  margin: 0;
+  padding: 12px 16px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  color: var(--color-text-soft);
+  background: var(--color-gray-medium);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.node-error:only-child { margin: auto 0; max-height: 100%; background: inherit; text-align: center; }
+.node-error strong { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; color: var(--color-danger); font-size: 14px; }
+.node-error:only-child strong { justify-content: center; }
 .node-warning { color: var(--color-warning); }
 
 .resize-corner {

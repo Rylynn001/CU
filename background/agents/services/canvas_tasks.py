@@ -62,6 +62,9 @@ def apply_tasks(document, tasks):
         outputs = task.get('videos') or task.get('images') or []
         if task['status'] == 'completed' and outputs:
             port = 'video' if task.get('media_type') == 'video' else 'image'
+            # 保留本次生成后手动编辑的图片，重新生成时使用新任务的结果。
+            if port == 'image' and data.get('editedImageExecutionId') == task['execution_id']:
+                continue
             data['outputs'][port] = {'dataType': port.upper(), 'value': {'assetIds': [asset['asset_id'] for asset in outputs]}}
     return document
 

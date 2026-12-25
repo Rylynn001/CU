@@ -17,13 +17,14 @@ const input = ref<HTMLTextAreaElement>()
 const category = ref('精选')
 const search = ref('')
 const tools = [
-  { title: '导演台', desc: '从剧本到分镜', path: '/drama', cover: 'theatre' },
-  { title: '节点面板', desc: '串联多步创作', path: '/node-panel', cover: 'story' },
-  { title: '若晴画布', desc: '连接灵感，自由创作', path: '/canvas', cover: 'light' },
-  { title: '视频生成', desc: '让画面动起来', path: '/video', cover: 'dance' },
-  { title: '我的资产', desc: '查看和复用作品', path: '/assets', cover: 'edit' },
-  { title: '图片生成', desc: '描绘人物与场景', path: '/image', cover: 'face' },
-  { title: 'Gecko', desc: '查看任务进度', path: '/gecko', cover: 'rider' },
+  { title: '导演台', desc: '从剧本到分镜', path: '/drama' },
+  { title: '节点面板', desc: '串联多步创作', path: '/node-panel' },
+  { title: '若晴画布', desc: '连接灵感，自由创作', path: '/canvas' },
+  { title: '视频生成', desc: '让画面动起来', path: '/video' },
+  { title: '我的资产', desc: '查看和复用作品', path: '/assets' },
+  { title: '图片生成', desc: '描绘人物与场景', path: '/image' },
+  { title: 'Gecko', desc: '查看任务进度', path: '/gecko' },
+  { title: '全部画布', desc: '查看和管理画布', path: '/canvas?all=1' },
 ]
 const generators = [
   { path: '/image', label: '文生图', tab: 'txt2img' },
@@ -133,8 +134,11 @@ function formatCanvasTime(updatedAt: number) {
         <span>从一张图片开始创作</span>
       </RouterLink>
       <div class="tools">
-        <RouterLink v-for="tool in tools" :key="tool.path" :to="tool.path" class="tool">
-          <img :src="'/assets/studio/' + tool.cover + '.webp'" alt="" />
+        <RouterLink
+          v-for="tool in tools" :key="tool.path" :to="tool.path" class="tool"
+          @mouseenter="playVideoPreview" @mouseleave="pauseVideoPreview"
+        >
+          <video :src="'/assets/videos/' + tool.title + '.mp4'" muted playsinline preload="metadata" aria-hidden="true" />
           <div><strong>{{ tool.title }}</strong><span>{{ tool.desc }}</span></div>
         </RouterLink>
       </div>
@@ -348,7 +352,7 @@ button.tile:hover { box-shadow: none; }
 }
 .tool:first-child { background: linear-gradient(105deg, rgba(var(--color-info-rgb), .18), #182431); }
 .tool:nth-child(3) { background: linear-gradient(105deg, #1d4248, #182a2c); }
-.tool img { width: 48%; height: 100%; object-fit: cover; border-radius: 12px; }
+.tool video { width: 48%; height: 100%; object-fit: cover; border-radius: 12px; }
 .tool span { display: block; font-size: 12px; margin-top: 6px; color: var(--color-muted); transition: color .2s; }
 .tool:hover span { color: var(--color-text); }
 #inspiration { margin-top: 40px; }
@@ -364,7 +368,7 @@ h2 { margin: 20px 0 18px 15px; }
   .studios { grid-template-columns: 26% minmax(0, 1fr); gap: 10px; }
   .tools { grid-template-rows: repeat(2, 80px); grid-auto-columns: minmax(241px, 1fr); }
   .tool { gap: 10px; }
-  .tool img { width: 44%; }
+  .tool video { width: 44%; }
   .feature strong { font-size: 18px; }
 }
 @media (max-width: 900px) {

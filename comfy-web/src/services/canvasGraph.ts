@@ -28,6 +28,8 @@ export interface CanvasNodeData {
   model: string
   parameters: Record<string, CanvasParameterValue>
   inputAssetIds?: number[]
+  activeImageId?: number
+  editedImageExecutionId?: string
   executionId?: string
   /** 兼容已保存的旧画布；新节点只使用 parameters。 */
   ratio?: string
@@ -94,6 +96,7 @@ export interface PromptOptimizationTarget {
   label: string
   prompt: string
   mediaType: 'image' | 'video'
+  modelDescription: string
   parameters: Record<string, CanvasParameterValue>
   references: CanvasReference[]
 }
@@ -211,13 +214,15 @@ export function collectInputs(nodeId: string, nodes: CanvasNode[], edges: Canvas
 export interface CanvasActions {
   openDirector: (id: string) => void
   isSubmitting: (id: string) => boolean
+  submissionError: (id: string) => string | undefined
   assets: Ref<Record<number, CanvasAsset>>
   imageModels: Ref<ApiModel[]>
   videoModels: Ref<ApiModel[]>
   setModel: (id: string, model: string) => void
   run: (id: string) => void
   pick: (id: string) => void
-  preview: (asset: CanvasAsset, images?: CanvasAsset[]) => void
+  editImage: (id: string, assetId: number) => void
+  preview: (asset: CanvasAsset, images?: CanvasAsset[], nodeId?: string) => void
   duplicate: (id: string) => void
   remove: (id: string) => void
   optimizePrompt: (id: string, skillId: string) => Promise<boolean>
