@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { refDebounced, useIntersectionObserver } from '@vueuse/core'
 import { useRouter } from 'vue-router'
-import { Activity, ArrowUp, AtSign, FolderClosed, Frame, Plus, Search, SlidersHorizontal, Sparkle, WandSparkles } from '@lucide/vue'
+import { Activity, ArrowUp, AtSign, FolderClosed, Frame, Play, Plus, Search, SlidersHorizontal, Sparkle, WandSparkles } from '@lucide/vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import { getCurrentUserName } from '../utils/user'
-import type { CanvasSummary } from '../api/apiService'
+import { searchInspirations, type CanvasSummary, type Inspiration } from '../api/apiService'
 
 defineProps<{ recent: CanvasSummary[] }>()
 
@@ -32,21 +33,71 @@ const generators = [
   { path: '/video', label: '文生视频', tab: 'txt2video' },
   { path: '/video', label: '图生视频', tab: 'img2video' },
 ]
-const ideas = [
-  { cover: 'battle', title: '孤城守望', type: '古装短剧', prompt: '烽烟笼罩的古城前，五位披甲将士并肩而立，乌云间透出金光，低机位群像，史诗电影海报' },
-  { cover: 'snow', title: '踏雪而来', type: '古装短剧', prompt: '大雪纷飞，身披灰色毛领斗篷的年轻侠客凝望远山，侧脸特写，冷白色调，画面右侧留白' },
-  { cover: 'opera', title: '镜中双影', type: '东方美学', prompt: '两位身着红色戏服的女子背靠背，一位笑一位沉思，青黑色水墨背景，精致珠翠，戏曲海报' },
-  { cover: 'sunset', title: '日落之前', type: '人物写真', prompt: '日落时的少女侧脸特写，风吹起几缕发丝，暖橙色逆光照亮眼睛，浅景深，胶片质感' },
-  { cover: 'stage', title: '林间舞台', type: '环境设计', prompt: '清晨的阳光穿过古树，一名舞者站在林间圆形舞台上，薄雾升起，广角远景' },
-  { cover: 'city', title: '城市午后', type: '人物写真', prompt: '戴针织帽的女孩俯身看向镜头，午后城市天际线虚化，低角度广角摄影，自然光' },
-  { cover: 'light', title: '微光之门', type: '环境设计', prompt: '空旷的水面上漂浮着一扇巨大的方形光门，一个人站在门前，青蓝色雾气，极简构图' },
-  { cover: 'theatre', title: '纸上戏台', type: '东方美学', prompt: '暖金色灯光照亮小剧场中的纸雕舞台，层层帷幕与纸张折痕清晰可见，微缩景观摄影' },
-]
-const categories = ['精选', ...new Set(ideas.map(idea => idea.type))].map(label => ({ label, value: label }))
-const visibleIdeas = computed(() => ideas.filter(idea =>
-  (category.value === '精选' || idea.type === category.value)
-  && (idea.title + idea.type + idea.prompt).includes(search.value.trim()),
-))
+const categories = ['精选', '古装短剧', '东方美学', '人物写真', '环境设计'].map(label => ({ label, value: label }))
+const mediaOptions = [
+  { value: 'all', label: '全部' },
+  { value: 'image', label: '图片' },
+  { value: 'video', label: '视频' },
+] as const
+const mediaType = ref<'all' | Inspiration['mediaType']>('all')
+const keyword = refDebounced(search, 350)
+const query = computed(() => {
+  const term = keyword.value.trim()
+  if (!term) return category.value
+  return category.value === '精选' ? term : `${category.value} ${term}`
+})
+const ideas = ref<Inspiration[]>([])
+const loading = ref(false)
+const loadError = ref('')
+const hasMore = ref(true)
+const loadTrigger = ref<HTMLElement>()
+const previewId = ref('')
+const selected = ref<Inspiration>()
+const detailOpen = ref(false)
+let nextPage = 1
+let controller: AbortController
+
+watch([query, mediaType], (_, __, onCleanup) => {
+  controller = new AbortController()
+  onCleanup(() => controller.abort())
+  ideas.value = []
+  nextPage = 1
+  hasMore.value = true
+  loading.value = false
+  void loadIdeas()
+}, { immediate: true })
+
+async function loadIdeas() {
+  if (loading.value || !hasMore.value) return
+  const { signal } = controller
+  loading.value = true
+  loadError.value = ''
+  try {
+    const data = await searchInspirations(query.value, mediaType.value, nextPage, signal)
+    if (signal.aborted) return
+    const seen = new Set(ideas.value.map(item => item.id))
+    for (const item of data.results) {
+      if (!seen.has(item.id)) ideas.value.push(item)
+      seen.add(item.id)
+    }
+    nextPage = data.page + 1
+    hasMore.value = data.results.length > 0 && data.page < data.totalPages
+  } catch (error) {
+    if (!signal.aborted) loadError.value = error instanceof Error ? error.message : '灵感加载失败'
+  } finally {
+    if (!signal.aborted) loading.value = false
+  }
+}
+
+useIntersectionObserver(loadTrigger, ([entry]) => {
+  if (entry?.isIntersecting && !loadError.value) void loadIdeas()
+}, { rootMargin: '0px 0px 120px' })
+
+function showIdea(idea: Inspiration) {
+  previewId.value = ''
+  selected.value = idea
+  detailOpen.value = true
+}
 
 function playVideoPreview(event: MouseEvent) {
   const video = (event.currentTarget as HTMLElement).querySelector('video')
@@ -65,6 +116,7 @@ function openEditor(path: string, tab?: string) {
 }
 
 function useIdea(text: string) {
+  detailOpen.value = false
   prompt.value = text
   input.value?.focus({ preventScroll: true })
   input.value?.scrollIntoView({ block: 'center' })
@@ -147,16 +199,51 @@ function formatCanvasTime(updatedAt: number) {
     <section id="inspiration" aria-label="创作灵感">
       <div class="filters">
         <SegmentedControl v-model="category" variant="tabs" label="灵感分类" :options="categories" />
+        <SegmentedControl v-model="mediaType" class="media-types" variant="tabs" label="媒体类型" :options="mediaOptions" />
         <label><Search :size="16" /><input v-model="search" type="search" placeholder="搜索灵感" aria-label="搜索灵感" /></label>
       </div>
       <h2>创作灵感</h2>
-      <div v-if="visibleIdeas.length" class="gallery">
-        <button v-for="idea in visibleIdeas" :key="idea.cover" :title="'使用提示词 · ' + idea.title" @click="useIdea(idea.prompt)">
-          <img :src="'/assets/studio/' + idea.cover + '.webp'" alt="" />
-          <span>{{ idea.title }}</span>
+      <div v-if="ideas.length" class="gallery">
+        <button
+          v-for="idea in ideas" :key="idea.id" type="button" aria-haspopup="dialog"
+          @mouseenter="previewId = idea.id" @mouseleave="previewId = ''" @click="showIdea(idea)"
+        >
+          <img :src="idea.thumbnailUrl || idea.imageUrl" loading="lazy" alt="" />
+          <template v-if="idea.mediaType === 'video'">
+            <video
+              v-if="previewId === idea.id" :src="idea.videoUrl" :poster="idea.thumbnailUrl || idea.imageUrl"
+              muted autoplay loop playsinline aria-hidden="true"
+            />
+            <Play v-else class="play-icon" :size="24" fill="currentColor" aria-label="视频" />
+          </template>
+          <span>{{ idea.title || idea.prompt }}</span>
         </button>
       </div>
-      <p v-else>没有找到相关灵感，试试其他关键词或分类。</p>
+      <p v-if="loading" role="status">正在加载灵感…</p>
+      <p v-else-if="loadError" role="alert">{{ loadError }} <el-button text @click="loadIdeas">重试</el-button></p>
+      <p v-else-if="!ideas.length">没有找到相关灵感，试试其他关键词或分类。</p>
+      <div v-else-if="hasMore" ref="loadTrigger" class="load-trigger" />
+      <p v-else>已展示全部灵感</p>
+
+      <el-dialog
+        v-model="detailOpen" title="灵感详情" width="min(1000px, 94vw)" align-center append-to-body
+        destroy-on-close @closed="selected = undefined"
+      >
+        <div v-if="selected" class="idea-detail">
+          <video
+            v-if="selected.mediaType === 'video'" :src="selected.videoUrl"
+            :poster="selected.imageUrl || selected.thumbnailUrl" controls autoplay muted playsinline
+          />
+          <img v-else :src="selected.imageUrl || selected.thumbnailUrl" :alt="selected.title || '灵感图片'" />
+          <div class="idea-copy">
+            <strong v-if="selected.title">{{ selected.title }}</strong>
+            <small v-if="selected.author || selected.ratio">{{ [selected.author, selected.ratio].filter(Boolean).join(' · ') }}</small>
+            <strong>提示词</strong>
+            <p>{{ selected.prompt }}</p>
+            <el-button :disabled="!selected.prompt" @click="useIdea(selected.prompt)">使用提示词</el-button>
+          </div>
+        </div>
+      </el-dialog>
     </section>
   </main>
 </template>
@@ -234,7 +321,7 @@ button.tile { box-shadow: inset 0 0 0 1px var(--color-surface-soft); }
 }
 .new svg { padding: 8px; background: var(--color-white); color: var(--color-bg); border-radius: 9px; }
 .recent > svg { color: var(--color-muted); }
-.tile video, .feature video, .gallery img {
+.tile video, .feature video, .gallery img, .gallery video {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -344,7 +431,7 @@ button.tile:hover { box-shadow: none; }
   scroll-snap-type: x proximity;
 }
 .tool {
-  background: var(--color-surface-base);
+  background: var(--color-gray-deep);
   border-radius: var(--radius-lg);
   padding: 5px;
   gap: 14px;
@@ -355,14 +442,32 @@ button.tile:hover { box-shadow: none; }
 .tool video { width: 48%; height: 100%; object-fit: cover; border-radius: 12px; }
 .tool span { display: block; font-size: 12px; margin-top: 6px; color: var(--color-muted); transition: color .2s; }
 .tool:hover span { color: var(--color-text); }
-#inspiration { margin-top: 40px; }
+#inspiration { margin-top: 40px; min-height: calc(100vh - 64px); }
 .filters { justify-content: space-between; gap: 20px; }
-.filters label { width: min(30%, 312px); color: var(--color-muted); flex-shrink: 0; }
+.filters .media-types { width: auto; flex: none; }
+.filters label { width: min(24%, 312px); color: var(--color-muted); flex-shrink: 0; }
 .filters input { color: var(--color-text); }
 h2 { margin: 20px 0 18px 15px; }
-.gallery button { aspect-ratio: 2; border-radius: var(--radius-md); }
-.gallery span { position: absolute; bottom: 12px; left: 14px; }
-#inspiration p { color: var(--color-muted); text-align: center; padding: 32px 0; }
+.gallery button { aspect-ratio: 4 / 3; border-radius: var(--radius-md); background: var(--color-gray-medium); }
+.gallery span { position: absolute; bottom: 12px; left: 14px; right: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.play-icon { position: absolute; top: 10px; right: 10px; padding: 5px; border-radius: 50%; background: rgba(var(--color-black-rgb), .55); }
+.load-trigger { height: 1px; }
+#inspiration > p { color: var(--color-muted); text-align: center; padding: 32px 0; }
+.idea-detail { display: grid; grid-template-columns: 3fr 2fr; gap: 24px; }
+.idea-detail > :is(img, video) { width: 100%; height: 62vh; min-width: 0; object-fit: contain; background: var(--color-black); border-radius: var(--radius-md); }
+.idea-copy { min-width: 0; max-height: 62vh; display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere; }
+.idea-copy small { color: var(--color-muted); }
+.idea-copy p { overflow-y: auto; white-space: pre-wrap; line-height: 1.7; user-select: text; }
+.idea-copy .el-button {
+  margin-top: auto;
+  flex-shrink: 0;
+  height: 38px;
+  border-radius: var(--radius-sm);
+  background: var(--color-white);
+  color: var(--color-black);
+}
+.idea-copy .el-button:hover:not(:disabled) { background: var(--color-text-soft); }
+.idea-copy .el-button:disabled { background: var(--color-track); color: var(--color-faint); }
 @media (max-width: 1350px) {
   .shortcuts { margin-right: 0; }
   .studios { grid-template-columns: 26% minmax(0, 1fr); gap: 10px; }
@@ -371,6 +476,10 @@ h2 { margin: 20px 0 18px 15px; }
   .tool video { width: 44%; }
   .feature strong { font-size: 18px; }
 }
+@media (max-width: 1180px) {
+  .filters { flex-wrap: wrap; gap: 12px; }
+  .filters label { width: min(48%, 312px); }
+}
 @media (max-width: 900px) {
   .hero { margin-bottom: 28px; }
   .launchers { margin: 26px 0 22px; }
@@ -378,8 +487,6 @@ h2 { margin: 20px 0 18px 15px; }
   .studios { display: block; }
   .feature { min-height: 160px; margin-bottom: 8px; }
   .feature video { object-position: center 32%; }
-  .filters { flex-direction: column-reverse; gap: 12px; }
-  .filters label { width: 100%; }
   .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
@@ -398,6 +505,10 @@ h2 { margin: 20px 0 18px 15px; }
   .composer-tools span { font-size: 11px; }
   .feature { min-height: 140px; }
   #inspiration { margin-top: 24px; }
+  .filters label { width: 100%; }
+  .idea-detail { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .idea-detail > :is(img, video) { height: 35dvh; }
+  .idea-copy { max-height: 35dvh; }
   .gallery button { aspect-ratio: 1.4; }
   h2 { margin: 15px 0; }
 }

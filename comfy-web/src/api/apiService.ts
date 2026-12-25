@@ -38,6 +38,34 @@ export async function authFetch(url: string, options: RequestInit = {}): Promise
 
 // ── 类型定义 ──────────────────────────────────────────────────────────────
 
+export interface Inspiration {
+  id: string
+  mediaType: 'image' | 'video'
+  title: string
+  prompt: string
+  imageUrl: string
+  thumbnailUrl: string
+  videoUrl: string
+  author: string
+  ratio: string
+}
+
+export async function searchInspirations(
+  query: string, mediaType: 'all' | Inspiration['mediaType'], page: number, signal: AbortSignal,
+): Promise<{ results: Inspiration[]; page: number; totalPages: number }> {
+  const res = await authFetch(`${BASE}/inspiration/search`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, mediaType, page }),
+    signal,
+  })
+  if (!res.ok) {
+    const data = await res.json().catch(() => null)
+    throw new Error(typeof data?.detail === 'string' ? data.detail : '灵感加载失败，请稍后重试')
+  }
+  return res.json()
+}
+
 // API 模型信息
 export interface ApiModel {
   id: string

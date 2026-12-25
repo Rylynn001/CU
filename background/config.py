@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     # 加密密钥
     ENCRYPTION_KEY: str = ""
 
+    # 西西提示词
+    XIXI_API_KEY: str = ""
+
     # Worker 配置
     WORKER_COUNT: int = 4
     QUEUE_MAX_SIZE: int = 20
