@@ -98,7 +98,14 @@ async def process_txt2video(task: dict) -> None:
 
             logger.info(f'[{task_id}] 准备调用 Ark API: POST /contents/generations/tasks，media 数量={len(all_media)}')
 
-            content = [{"type": "text", "text": task.get('prompt', '')}]
+            prompt = task.get('prompt', '')
+            if parameters.get('omni_reference_task_type') == 'extend' and 'extend_direction' in product_parameters:
+                direction = '向前延长' if product_parameters['extend_direction'] == 'forward' else '向后延长'
+                if prompt.startswith(('向前延长', '向后延长')):
+                    prompt = direction + prompt[len(direction):]
+                else:
+                    prompt = f'{direction}：{prompt}'
+            content = [{"type": "text", "text": prompt}]
             for media in all_media:
                 mt = media['media_type']
                 if mt == 'video':

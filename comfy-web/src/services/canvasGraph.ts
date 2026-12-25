@@ -67,6 +67,27 @@ export interface CanvasEdge {
 }
 export interface CanvasAsset { id: number; url: string; type: 'image' | 'video' }
 export interface CanvasReference extends CanvasAsset { label: string; mention: string; referenceId: number }
+
+export function seedanceVersion(model?: ApiModel) {
+  return /seedance[\s_-]*(2[.-][05])(?!\d)/i.exec(`${model?.name} ${model?.description}`)?.[1]?.replace('-', '.')
+}
+
+// 只约束当前任务，切回参考模式时仍可使用原来的比例和时长。
+export function seedanceTask(parameters: CanvasNodeData['parameters'], references: CanvasReference[]) {
+  const hasVideo = references.some(item => item.type === 'video')
+  const requested = parameters.omni_reference_task_type
+  const type = !references.length ? 'text'
+    : hasVideo && (requested === 'edit' || requested === 'extend') ? requested : 'reference'
+  const result = { ...parameters }
+  if (type === 'text') delete result.omni_reference_task_type
+  else result.omni_reference_task_type = type
+  if (type === 'edit' || type === 'extend') result.aspect_ratio = 'auto'
+  if (type === 'edit') result.duration = -1
+  if (type === 'extend') result.extend_direction ??= 'backward'
+  else delete result.extend_direction
+  return { type, hasVideo, parameters: result }
+}
+
 export interface PromptOptimizationTarget {
   canvasId: number
   nodeId: string

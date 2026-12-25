@@ -6,7 +6,7 @@ import { listCanvases, type CanvasSummary } from './api/apiService'
 import { startCanvasTaskMonitor, stopCanvasTaskMonitor } from './services/canvasTaskMonitor'
 
 const route = useRoute()
-const hideSideNav = computed(() => ['/login', '/node-panel', '/canvas'].includes(route.path))
+const hideSideNav = computed(() => route.path === '/login' || (route.path === '/canvas' && !!route.query.id))
 const compact = ref(false)
 const recent = ref<CanvasSummary[]>([])
 

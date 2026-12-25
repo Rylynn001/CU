@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuRadioGroup, DropdownMenuRadioItem } from '@/components/ui/dropdown-menu'
 import type { ChatSkill } from '@/api/workflow'
 
-const props = defineProps<{ modelValue: string; skills: ChatSkill[]; loading?: boolean; error?: string; disabled?: boolean }>()
+const props = defineProps<{ modelValue: string; skills: ChatSkill[]; loading?: boolean; error?: string; disabled?: boolean; showLabel?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [string]; refresh: [] }>()
 const selectedSkill = computed(() => props.skills.find(skill => skill.id === props.modelValue))
 </script>
@@ -15,7 +15,8 @@ const selectedSkill = computed(() => props.skills.find(skill => skill.id === pro
     <DropdownMenu @update:open="open => { if (open) emit('refresh') }">
       <DropdownMenuTrigger as-child>
         <Button type="button" variant="ghost" size="sm" class="skill-trigger" :disabled="disabled" aria-label="选择技能" :title="selectedSkill ? `当前技能：${selectedSkill.name}` : '选择本轮对话使用的技能'" @pointerdown.stop @mousedown.stop @click.stop>
-          <WandSparkles :size="14" />
+          <span v-if="showLabel">{{ selectedSkill?.name || '技能' }}</span>
+          <WandSparkles v-else :size="14" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent class="ai-elements skill-menu" align="end">

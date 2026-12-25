@@ -26,10 +26,10 @@ const tools = [
   { title: 'Gecko', desc: '查看任务进度', path: '/gecko', cover: 'rider' },
 ]
 const generators = [
-  { path: '/image', label: '文生图', cover: 'opera', tab: 'txt2img' },
-  { path: '/image', label: '图生图', cover: 'sunset', tab: 'img2img' },
-  { path: '/video', label: '文生视频', cover: 'stage', tab: 'txt2video' },
-  { path: '/video', label: '图生视频', cover: 'film', tab: 'img2video' },
+  { path: '/image', label: '文生图', tab: 'txt2img' },
+  { path: '/image', label: '图生图', tab: 'img2img' },
+  { path: '/video', label: '文生视频', tab: 'txt2video' },
+  { path: '/video', label: '图生视频', tab: 'img2video' },
 ]
 const ideas = [
   { cover: 'battle', title: '孤城守望', type: '古装短剧', prompt: '烽烟笼罩的古城前，五位披甲将士并肩而立，乌云间透出金光，低机位群像，史诗电影海报' },
@@ -47,6 +47,18 @@ const visibleIdeas = computed(() => ideas.filter(idea =>
   && (idea.title + idea.type + idea.prompt).includes(search.value.trim()),
 ))
 
+function playVideoPreview(event: MouseEvent) {
+  const video = (event.currentTarget as HTMLElement).querySelector('video')
+  if (video) void video.play().catch(() => {})
+}
+
+function pauseVideoPreview(event: MouseEvent) {
+  const video = (event.currentTarget as HTMLElement).querySelector('video')
+  if (!video) return
+  video.pause()
+  if (video.readyState > 0) video.currentTime = 0
+}
+
 function openEditor(path: string, tab?: string) {
   router.push({ path, state: { studioPrompt: prompt.value.trim(), studioTab: tab || '' } })
 }
@@ -55,6 +67,15 @@ function useIdea(text: string) {
   prompt.value = text
   input.value?.focus({ preventScroll: true })
   input.value?.scrollIntoView({ block: 'center' })
+}
+
+function formatCanvasTime(updatedAt: number) {
+  const minutes = Math.floor((Date.now() - updatedAt) / 60000)
+  if (minutes < 1) return '刚刚更新'
+  if (minutes < 60) return `${minutes}分钟前更新`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}小时前更新`
+  return `${Math.floor(hours / 24)}天前更新`
 }
 </script>
 
@@ -70,18 +91,22 @@ function useIdea(text: string) {
       <h1 id="home-title">{{ mode === 'canvas' ? '用画布，即刻创作' : '用文字，描绘灵感' }}</h1>
       <SegmentedControl v-model="mode" variant="prominent" :options="modes" label="创作模式" />
       <div v-if="mode === 'canvas'" class="launchers">
-        <RouterLink class="tile new" to="/canvas?create=1"><Sparkle :size="32" fill="currentColor" />新建画布</RouterLink>
-        <RouterLink class="tile recent" :to="recent[0] ? '/canvas?id=' + recent[0].id : '/canvas'">
-          <Frame :size="21" /><strong>{{ recent[0]?.name || '我的画布' }}</strong>
+        <RouterLink class="tile new" to="/canvas?create=1"><Plus :size="32" />新建画布</RouterLink>
+        <RouterLink v-for="board in recent.slice(0, 3)" :key="board.id" class="tile recent" :to="{ path: '/canvas', query: { id: board.id } }">
+          <Frame :size="19" /><strong :title="board.name">{{ board.name }}</strong><span class="tile-time">{{ formatCanvasTime(board.updated_at) }}</span>
         </RouterLink>
-        <RouterLink class="tile" to="/drama"><img src="/assets/studio/stage.webp" alt="" /><strong>导演台</strong></RouterLink>
-        <button class="tile film" @click="openEditor('/video', 'txt2video')">
-          <img src="/assets/studio/film.webp" alt="" /><strong>视频创作</strong>
-        </button>
+        <RouterLink v-if="!recent.length" class="tile recent" to="/canvas">
+          <Frame :size="21" /><strong>我的画布</strong>
+        </RouterLink>
       </div>
       <div v-else class="launchers">
-        <button v-for="item in generators" :key="item.tab" class="tile" @click="openEditor(item.path, item.tab)">
-          <img :src="'/assets/studio/' + item.cover + '.webp'" alt="" /><strong>{{ item.label }}</strong>
+        <button
+          v-for="item in generators" :key="item.tab" class="tile"
+          @mouseenter="playVideoPreview" @mouseleave="pauseVideoPreview"
+          @click="openEditor(item.path, item.tab)"
+        >
+          <video :src="'/assets/videos/' + item.label + '.mp4'" muted playsinline preload="metadata" aria-hidden="true" />
+          <strong>{{ item.label }}</strong>
         </button>
       </div>
       <form class="composer" @submit.prevent="prompt.trim() && openEditor(mode === 'canvas' ? '/canvas' : '/image', mode === 'canvas' ? '' : 'txt2img')">
@@ -103,7 +128,7 @@ function useIdea(text: string) {
 
     <section class="studios" aria-label="创作工具">
       <RouterLink class="feature" to="/image">
-        <img src="/assets/studio/city.webp" alt="" />
+        <video src="/assets/videos/焦点视频.mp4" autoplay muted loop playsinline aria-hidden="true" />
         <strong>若晴影像工作室</strong>
         <span>从一张图片开始创作</span>
       </RouterLink>
@@ -191,10 +216,12 @@ h1 { margin-bottom: 20px; font-size: 30px; line-height: 42px; font-weight: 700; 
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  box-shadow: inset 0 0 0 1px var(--color-surface-soft);
 }
+button.tile { box-shadow: inset 0 0 0 1px var(--color-surface-soft); }
+.tile.new, .tile.recent { border: 0; background-color: var(--color-gray-light); }
+.tile { transition: background-color .28s cubic-bezier(.2,.7,.2,1); }
+.tile.new:hover, .tile.recent:hover { background-color: var(--color-gray-pale); }
 .tile.new {
-  background-color: var(--color-raised);
   background-image: radial-gradient(circle, var(--color-border) 1px, transparent 1px);
   background-position: center;
   background-size: 22px 22px;
@@ -202,9 +229,8 @@ h1 { margin-bottom: 20px; font-size: 30px; line-height: 42px; font-weight: 700; 
   font-size: 12px;
 }
 .new svg { padding: 8px; background: var(--color-white); color: var(--color-bg); border-radius: 9px; }
-.tile.recent { background: var(--color-selected); }
-.recent svg { color: var(--color-muted); }
-.tile img, .feature img, .gallery img {
+.recent > svg { color: var(--color-muted); }
+.tile video, .feature video, .gallery img {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -213,15 +239,19 @@ h1 { margin-bottom: 20px; font-size: 30px; line-height: 42px; font-weight: 700; 
   z-index: -2;
   transition: transform .24s;
 }
-.tile:not(.new)::before, .feature::before, .gallery button::before {
+.tile::before, .feature::before, .gallery button::before {
   content: '';
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: linear-gradient(transparent 62%, rgba(var(--color-black-rgb), .65));
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent 47%, rgba(var(--color-black-rgb), .2) 70%, rgba(var(--color-black-rgb), .68) 100%);
+  opacity: .82;
+  transition: opacity .3s cubic-bezier(.2,.7,.2,1);
 }
-.tile:hover img, .feature:hover img, .gallery button:hover img { transform: scale(1.04); }
-.tile:hover { box-shadow: inset 0 0 0 1px var(--color-border-strong); }
+.tile:hover::before, .tile:focus-visible::before { opacity: 1; }
+.tile:hover video, .feature:hover video, .gallery button:hover img { transform: scale(1.04); }
+button.tile:hover { box-shadow: none; }
 .tile strong {
   position: absolute;
   bottom: 9px;
@@ -231,7 +261,11 @@ h1 { margin-bottom: 20px; font-size: 30px; line-height: 42px; font-weight: 700; 
   text-overflow: ellipsis;
   overflow: hidden;
   font-size: 13px;
+  transition: transform .3s cubic-bezier(.2,.7,.2,1);
 }
+.tile-time { position: absolute; left: 12px; bottom: 8px; color: var(--color-text-soft); font-size: 11px; opacity: 0; transform: translateY(5px); transition: opacity .28s cubic-bezier(.2,.7,.2,1), transform .28s cubic-bezier(.2,.7,.2,1); }
+.recent:hover strong, .recent:focus-visible strong { transform: translateY(-16px); }
+.recent:hover .tile-time, .recent:focus-visible .tile-time { opacity: 1; transform: translateY(0); }
 .composer {
   width: min(1200px, calc(100% - 32px));
   min-height: 158px;
@@ -339,7 +373,7 @@ h2 { margin: 20px 0 18px 15px; }
   .composer { width: 100%; min-height: 142px; }
   .studios { display: block; }
   .feature { min-height: 160px; margin-bottom: 8px; }
-  .feature img { object-position: center 32%; }
+  .feature video { object-position: center 32%; }
   .filters { flex-direction: column-reverse; gap: 12px; }
   .filters label { width: 100%; }
   .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -352,6 +386,8 @@ h2 { margin: 20px 0 18px 15px; }
   h1 { font-size: 23px; margin-bottom: 12px; }
   .launchers { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 20px 0 14px; }
   .tile { border-radius: 11px; }
+  .tile-time { left: 8px; bottom: 6px; font-size: 10px; }
+  .recent:hover strong, .recent:focus-visible strong { transform: translateY(-15px); }
   .tile strong, .gallery span { left: 8px; bottom: 5px; font-size: 12px; }
   .composer { padding: 14px 12px 10px; font-size: 13px; border-radius: 14px; }
   .composer-tools { gap: 10px; }
@@ -360,5 +396,8 @@ h2 { margin: 20px 0 18px 15px; }
   #inspiration { margin-top: 24px; }
   .gallery button { aspect-ratio: 1.4; }
   h2 { margin: 15px 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tile, .tile::before, .tile strong, .tile-time { transition: none; }
 }
 </style>

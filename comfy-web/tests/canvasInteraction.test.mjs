@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import { computed, markRaw, reactive, ref } from 'vue'
-import { DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, canvasAssetNodes, collectInputs, makeNode, nodeKinds, validConnection } from '../src/services/canvasGraph.ts'
+import { DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, canvasAssetNodes, canvasReferences, collectInputs, makeNode, nodeKinds, seedanceTask, seedanceVersion, validConnection } from '../src/services/canvasGraph.ts'
 import { cacheAssetFavoriteTags } from '../src/composables/useAssetFavorites.ts'
 import { normalizeAspectRatioParameters } from '../src/constants/aspectRatios.ts'
 
@@ -31,17 +31,56 @@ function canvasSetup(extra = {}) {
   const ElMessage = { warning: noop, error: noop, success: noop, info: noop }
   const setup = loadSetup('../src/views/Canvas.vue', {
     computed, markRaw, reactive, ref, makeNode, nodeKinds, validConnection, window, ElMessage, normalizeAspectRatioParameters,
-    DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, collectInputs, canvasAssetNodes, cacheAssetFavoriteTags,
+    DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, collectInputs, canvasAssetNodes, canvasReferences, seedanceTask, seedanceVersion, cacheAssetFavoriteTags,
     useVueFlow: () => flow, CanvasNodeComponent: {}, CanvasGroupNode: {}, canvasActionsKey: Symbol(),
     useRouter: () => ({}),
     subscribeCanvasTasks: () => () => {},
     watch: noop, provide: noop, onMounted: noop, onBeforeUnmount: noop, onBeforeRouteLeave: noop,
     ...extra,
-  }, ['connectionPaths', 'connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'addNode', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'normalizeNode', 'syncModelParameters', 'run', 'assets', 'activeId', 'submitting', 'groupSelection', 'ungroupSelection', 'persistedNode', 'canUngroup', 'undo', 'redo', 'homeMode', 'paste', 'restoreNode', 'openPreview', 'stepPreview', 'previewAsset', 'previewItems', 'imageModels'])
+  }, ['connectionPaths', 'connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'addNode', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'normalizeNode', 'syncModelParameters', 'run', 'assets', 'activeId', 'submitting', 'groupSelection', 'ungroupSelection', 'persistedNode', 'canUngroup', 'undo', 'redo', 'homeMode', 'paste', 'restoreNode', 'openPreview', 'stepPreview', 'previewAsset', 'previewItems', 'imageModels', 'videoModels'])
   setup.ready.value = true
   setup.nodes.value.push(makeNode('remote-imageGenerationNode', { x: 0, y: 0 }))
   return { ...setup, flow, window }
 }
+
+test('Seedance 2.5 根据实时连线提交参数，编辑和延长不覆盖手动设置', async () => {
+  const requests = []
+  const canvas = canvasSetup({
+    authFetch: async (_, options) => {
+      requests.push(JSON.parse(options.body))
+      return { ok: false, json: async () => ({ detail: '测试拦截' }) }
+    },
+  })
+  const model = { id: '5', name: 'doubao-seedance-2-5-260000', parameters: { fields: [{ key: 'duration', default: 8 }] } }
+  canvas.videoModels.value = [model]
+  const node = makeNode('remote-videoGenerationNode', { x: 400, y: 0 })
+  Object.assign(node.data, { model: '5', prompt: '天色变亮', inputAssetIds: [9], parameters: {
+    aspect_ratio: '4:3', duration: 12, omni_reference_task_type: 'edit', extend_direction: 'forward',
+  } })
+  canvas.normalizeNode(node)
+  const [image] = canvas.nodes.value
+  const video = makeNode('remote-videoNode', { x: 0, y: 200 })
+  image.data.outputs.image = { dataType: 'IMAGE', value: { assetIds: [1] } }
+  video.data.outputs.video = { dataType: 'VIDEO', value: { assetIds: [2] } }
+  canvas.nodes.value.push(video, node)
+  const submit = async () => { await canvas.run(node.id); return requests.at(-1) }
+  const manual = { aspect_ratio: '4:3', duration: 12 }
+  assert.deepEqual((await submit()).parameters, manual)
+  canvas.edges.value.push({ source: image.id, sourceHandle: 'image', target: node.id })
+  const imageOnly = await submit()
+  assert.deepEqual(imageOnly.input_asset_ids, [1])
+  assert.deepEqual(imageOnly.parameters, { ...manual, omni_reference_task_type: 'reference' })
+  canvas.edges.value.push({ source: video.id, sourceHandle: 'video', target: node.id })
+  assert.deepEqual((await submit()).parameters, { aspect_ratio: 'auto', duration: -1, omni_reference_task_type: 'edit' })
+  node.data.parameters.omni_reference_task_type = 'extend'
+  assert.deepEqual((await submit()).parameters, { aspect_ratio: 'auto', duration: 12, omni_reference_task_type: 'extend', extend_direction: 'forward' })
+  node.data.parameters.duration = -1
+  assert.equal((await submit()).parameters.duration, -1)
+  canvas.edges.value.pop()
+  assert.deepEqual((await submit()).parameters, { ...manual, duration: -1, omni_reference_task_type: 'reference' })
+  canvas.syncModelParameters(node, { ...model, name: 'seedance2.0' })
+  assert.deepEqual(node.data.parameters, { ...manual, duration: -1 })
+})
 
 test('打组保留未选节点和跨组连线，撤销、重做及解组保持节点位置', () => {
   const canvas = canvasSetup()

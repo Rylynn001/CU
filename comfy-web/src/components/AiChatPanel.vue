@@ -1,20 +1,19 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
-import CanvasFrames from './CanvasFrames.vue'
 import AiChatComposer from '@/components/AiChatComposer.vue'
 import ChatSkillPicker from '@/components/ChatSkillPicker.vue'
 import AiExecutionTrace from '@/components/AiExecutionTrace.vue'
 import AiBlobWarpAvatar from '@/components/AiBlobWarpAvatar.vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import { IMAGE_ASPECT_RATIOS, VIDEO_ASPECT_RATIOS } from '@/constants/aspectRatios'
-import { PanelsTopLeft, X, PlusIcon, Image, Video, LoaderCircle, CircleCheck, CircleAlert, History, Folder, MoreVertical, Pencil, Trash2, ExternalLink, Search, Sparkles } from '@lucide/vue'
+import { PanelsTopLeft, X, PlusIcon, Image, Video, LoaderCircle, CircleCheck, CircleAlert, History, Folder, Search, Sparkles } from '@lucide/vue'
 import { ElMessage, ElInputNumber, ElSlider } from 'element-plus'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import CanvasActionDialog from './CanvasActionDialog.vue'
+import CanvasActionMenu from './CanvasActionMenu.vue'
 import { Textarea } from '@/components/ui/textarea'
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Confirmation, ConfirmationRequest, ConfirmationActions, ConfirmationAction } from '@/components/ai-elements/confirmation'
 import type { ChatSubmitData, AIModel } from '@/types/ai-models'
 import type { CanvasReference, PromptOptimizationTarget } from '@/services/canvasGraph'
@@ -115,57 +114,16 @@ const pendingGenerationPrompt = ref('')
 const messagesEl = ref<HTMLElement>()
 const composer = ref<InstanceType<typeof AiChatComposer>>()
 const studioPrompt = globalThis.history?.state?.studioPrompt
-type CanvasDialog = { type: 'create'; submission?: ChatSubmitData } | { type: 'rename' | 'delete'; board: CanvasSummary }
-const canvasDialog = ref<CanvasDialog>()
-const canvasName = ref('')
-const canvasDialogBusy = ref(false)
-const canvasDialogError = ref('')
-const canvasDialogOpen = computed({
-  get: () => !!canvasDialog.value,
-  set: open => { if (!open && !canvasDialogBusy.value) canvasDialog.value = undefined },
-})
+const actionDialog = ref<InstanceType<typeof CanvasActionDialog>>()
 
 function openCanvasDialog(type: 'rename' | 'delete', board: CanvasSummary) {
-  canvasName.value = board.name
-  canvasDialogError.value = ''
-  canvasDialog.value = { type, board }
+  actionDialog.value?.openCanvasDialog(type, board)
 }
 
 function openCreateCanvasDialog() {
-  canvasName.value = ''
-  canvasDialogError.value = ''
-  canvasDialog.value = { type: 'create' }
+  actionDialog.value?.openCreateCanvasDialog()
 }
 
-async function confirmCanvasDialog() {
-  const dialog = canvasDialog.value
-  if (!dialog || canvasDialogBusy.value) return
-  const nextName = canvasName.value.trim()
-  if (dialog.type !== 'delete' && !nextName) { canvasDialogError.value = '请输入画布名称'; return }
-  if (dialog.type === 'create') {
-    if (dialog.submission) {
-      canvasDialog.value = undefined
-      await handleSubmit(dialog.submission, undefined, nextName)
-      return
-    }
-    canvasDialogBusy.value = true
-    canvasDialogError.value = ''
-    try {
-      await props.createCanvas?.(nextName)
-      canvasDialog.value = undefined
-    } catch (error) { canvasDialogError.value = error instanceof Error ? error.message : '操作失败，请重试' }
-    finally { canvasDialogBusy.value = false }
-    return
-  }
-  canvasDialogBusy.value = true
-  canvasDialogError.value = ''
-  try {
-    if (dialog.type === 'rename') await props.renameCanvas?.(dialog.board.id, nextName)
-    else await props.deleteCanvas?.(dialog.board.id)
-    canvasDialog.value = undefined
-  } catch (error) { canvasDialogError.value = error instanceof Error ? error.message : '操作失败，请重试' }
-  finally { canvasDialogBusy.value = false }
-}
 let lastSubmitData: ChatSubmitData | undefined
 let pollingTasks = false
 let taskPoller: ReturnType<typeof setInterval> | undefined
@@ -470,9 +428,7 @@ const handleSubmit = async (data: ChatSubmitData, confirmedOptions?: WorkflowMes
   if (isProcessing.value || loadingSession.value || props.homeLoading) return
   if (optimizationTarget.value && !data.skillId) { ElMessage.warning('请先选择技能'); return false }
   if (props.homeMode && !props.canvasId && !requestedName) {
-    canvasName.value = ''
-    canvasDialogError.value = ''
-    canvasDialog.value = { type: 'create', submission: data }
+    actionDialog.value?.openCreateCanvasDialog(name => handleSubmit(data, undefined, name))
     composer.value?.setPrompt(data.prompt)
     return
   }
@@ -663,11 +619,6 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog
       </div>
     </header>
 
-    <section v-if="homeMode" class="canvas-home-intro" aria-labelledby="canvas-home-title">
-      <h1 id="canvas-home-title">全部画布</h1>
-      <CanvasFrames class="home-frames" />
-    </section>
-
     <div ref="messagesEl" class="ai-panel-messages">
       <div v-if="!messages.length" class="panel-welcome">
         <h2>探索更多专业创作模式</h2>
@@ -803,21 +754,12 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog
           </button>
           <div v-for="board in boards" :key="board.id" class="canvas-library-card">
             <button type="button" class="canvas-library-main" :disabled="isProcessing || loadingSession || homeLoading" @click="emit('open-canvas', board.id)">
-              <span class="canvas-library-icon"><PanelsTopLeft :size="18" /></span>
+              <PanelsTopLeft class="canvas-library-board-icon" :size="19" />
               <span class="canvas-library-name" :title="board.name">{{ board.name }}</span>
               <span class="canvas-library-date">{{ formatTime(new Date(board.updated_at).toISOString()) }}更新</span>
             </button>
-            <DropdownMenu>
-              <DropdownMenuTrigger as-child>
-                <button type="button" class="canvas-library-menu" :disabled="isProcessing || loadingSession || homeLoading" :aria-label="`${board.name}的画布操作`" title="画布操作" @click.stop><MoreVertical :size="16" /></button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" class="ai-elements canvas-menu-content">
-                <DropdownMenuItem @select="emit('open-canvas', board.id)"><ExternalLink :size="14" />打开</DropdownMenuItem>
-                <DropdownMenuItem @select="openCanvasDialog('rename', board)"><Pencil :size="14" />重命名</DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" @select="openCanvasDialog('delete', board)"><Trash2 :size="14" />删除</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <CanvasActionMenu :board="board" :disabled="isProcessing || loadingSession || homeLoading"
+              @open="emit('open-canvas', board.id)" @edit="openCanvasDialog" />
           </div>
         </div>
       </div>
@@ -891,23 +833,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog
       </DialogContent>
     </Dialog>
 
-    <Dialog v-model:open="canvasDialogOpen">
-      <DialogContent class="ai-elements canvas-dialog">
-        <DialogHeader>
-          <DialogTitle>{{ canvasDialog?.type === 'create' ? '新建画布' : canvasDialog?.type === 'rename' ? '重命名画布' : '删除画布' }}</DialogTitle>
-          <DialogDescription v-if="canvasDialog?.type === 'delete'">确定删除画布「{{ canvasDialog.board.name }}」吗？已生成的素材仍会保留。</DialogDescription>
-          <DialogDescription v-else>给这个画布取一个容易识别的名称。</DialogDescription>
-        </DialogHeader>
-        <Input v-if="canvasDialog?.type !== 'delete'" v-model="canvasName" :disabled="canvasDialogBusy" :maxlength="100" aria-label="画布名称" autofocus placeholder="例如：品牌海报方案" @keydown.enter.prevent="!$event.isComposing && confirmCanvasDialog()" />
-        <p v-if="canvasDialogError" role="alert" class="task-error">{{ canvasDialogError }}</p>
-        <DialogFooter>
-          <Button variant="outline" :disabled="canvasDialogBusy" @click="canvasDialog = undefined">取消</Button>
-          <Button :variant="canvasDialog?.type === 'delete' ? 'destructive' : 'default'" :disabled="canvasDialogBusy" @click="confirmCanvasDialog">
-            {{ canvasDialogBusy ? '处理中…' : canvasDialog?.type === 'delete' ? '确认删除' : canvasDialog?.type === 'create' ? (canvasDialog.submission ? '创建并发送' : '创建') : '保存' }}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <CanvasActionDialog ref="actionDialog" :rename-canvas="renameCanvas" :delete-canvas="deleteCanvas" :create-canvas="createCanvas" />
 
   </aside>
 </template>
@@ -957,13 +883,6 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog
   box-shadow: none;
   transform: none;
 }
-.canvas-home-intro { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-bottom: 36px; }
-.canvas-home-intro h1 { font-size: clamp(24px, 4vw, 32px); font-weight: 700; line-height: 1.4; }
-.home-frames { width: 43%; }
-@media (max-width: 640px) {
-  .canvas-home-intro { flex-direction: column-reverse; text-align: center; gap: 12px; padding-bottom: 24px; }
-  .home-frames { width: 64%; }
-}
 .home-mode .ai-panel-messages { display: none; }
 .home-mode .ai-panel-input { border-top: 0; padding: 0; background: transparent; }
 .home-mode .ai-panel-input :deep([data-slot="input-group"]) { border: 1px solid var(--color-border); border-radius: 22px; background: var(--color-surface); }
@@ -979,23 +898,24 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog
 .canvas-library-head { display: flex; align-items: center; gap: 8px; margin: 10px 0 20px; color: var(--color-text); font-size: 16px; font-weight: 600; }
 .canvas-library-count { color: var(--color-muted); font-size: 11px; font-weight: 400; }
 .canvas-library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 8px; }
-.canvas-library-card { position: relative; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 7px; padding: 18px; border: 1px solid var(--color-border); border-radius: 16px; background: var(--color-surface); color: var(--color-text); text-align: left; transition: border-color .2s, background .2s, transform .2s; }
-.canvas-library-card:hover, .canvas-library-card:focus-within { border-color: var(--color-border-strong); background: var(--color-gray-deep); transform: translateY(-2px); }
-.canvas-library-create { font: inherit; cursor: pointer; border-style: dashed; border-color: var(--color-border-strong); background: transparent; }
-.canvas-library-create .canvas-library-icon { color: var(--color-info); }
-.canvas-library-create:disabled { opacity: .5; cursor: not-allowed; transform: none; }
-.canvas-library-main { display: flex; min-width: 0; width: 100%; flex-direction: column; align-items: flex-start; gap: 7px; border: 0; padding: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
-.canvas-library-menu { position: absolute; top: 8px; right: 8px; display: grid; width: 28px; height: 28px; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--color-muted); cursor: pointer; transition: background .2s, color .2s; }
-.canvas-library-menu:hover, .canvas-library-menu[aria-expanded="true"] { background: var(--color-raised); color: var(--color-text); }
-.canvas-library-icon { display: grid; height: 28px; margin-bottom: 16px; place-items: center; color: var(--color-primary); }
+.canvas-library-card { position: relative; isolation: isolate; min-width: 0; border: 0; border-radius: 16px; background: var(--color-gray-light); color: var(--color-text); transition: background-color .3s cubic-bezier(.2,.7,.2,1); }
+.canvas-library-card::after { position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: linear-gradient(180deg, transparent 48%, rgba(var(--color-black-rgb), .2) 70%, rgba(var(--color-black-rgb), .68) 100%); content: ''; opacity: .82; pointer-events: none; transition: opacity .3s cubic-bezier(.2,.7,.2,1); }
+.canvas-library-card:hover, .canvas-library-card:focus-within { background: var(--color-gray-pale); }
+.canvas-library-card:hover::after, .canvas-library-card:focus-within::after { opacity: 1; }
+.canvas-library-create { display: flex; aspect-ratio: 16 / 9; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font: inherit; cursor: pointer; }
+.canvas-library-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--color-white); color: var(--color-bg); }
+.canvas-library-board-icon { position: absolute; top: 50%; left: 50%; color: var(--color-muted); transform: translate(-50%, -50%); }
+.canvas-library-create:disabled, .canvas-library-main:disabled { opacity: .5; cursor: not-allowed; }
+.canvas-library-main { position: relative; display: flex; width: 100%; aspect-ratio: 16 / 9; flex-direction: column; border: 0; border-radius: inherit; padding: 16px 14px 32px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.canvas-library-main .canvas-library-name { position: absolute; z-index: 1; right: 38px; bottom: 13px; left: 14px; transition: transform .3s cubic-bezier(.2,.7,.2,1); }
+.canvas-library-main .canvas-library-date { position: absolute; z-index: 1; bottom: 13px; left: 14px; color: var(--color-text-soft); opacity: 0; transform: translateY(5px); transition: opacity .28s cubic-bezier(.2,.7,.2,1), transform .28s cubic-bezier(.2,.7,.2,1); }
+.canvas-library-card:hover .canvas-library-name, .canvas-library-main:focus-visible .canvas-library-name { transform: translateY(-19px); }
+.canvas-library-card:hover .canvas-library-date, .canvas-library-main:focus-visible .canvas-library-date { opacity: 1; transform: translateY(0); }
+.canvas-library-card :deep(.canvas-menu-trigger) { position: absolute; z-index: 2; right: 8px; bottom: 7px; width: 24px; height: 24px; opacity: 0; transform: translateY(5px); transition: opacity .28s cubic-bezier(.2,.7,.2,1), transform .28s cubic-bezier(.2,.7,.2,1); }
+.canvas-library-card:hover :deep(.canvas-menu-trigger), .canvas-library-card:focus-within :deep(.canvas-menu-trigger) { opacity: 1; transform: translateY(0); }
 .canvas-library-name { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 500; }
 .canvas-library-date, .canvas-library-empty { color: var(--color-muted); font-size: 11px; }
 .canvas-library-empty { padding: 12px 0 4px; }
-.canvas-menu-content { min-width: 132px; }
-.canvas-menu-content [data-slot="dropdown-menu-item"] { gap: 8px; }
-:global(.ai-elements.canvas-dialog) { max-width: min(420px, calc(100vw - 32px)); overflow-wrap: anywhere; --ai-background: var(--color-gray-deep); }
-:global(.canvas-dialog input) { min-height: 40px; color: var(--color-text); }
-:global(.canvas-dialog [data-variant="destructive"]) { color: var(--color-black); }
 
 .ai-panel-header {
   display: flex;
@@ -1152,8 +1072,8 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog
 @media (prefers-reduced-motion: reduce) {
   .ai-panel { transition: none; }
   .ai-panel-messages { scroll-behavior: auto; }
-  .canvas-library-card { transition: none; }
-  .canvas-library-card:hover { transform: none; }
+  .canvas-library-card, .canvas-library-card::after, .canvas-library-main .canvas-library-name, .canvas-library-main .canvas-library-date, .canvas-library-card :deep(.canvas-menu-trigger) { transition: none; }
+  .canvas-library-card:is(:hover, :focus-within) { transform: none; }
   .task-spinner { animation: none; }
 }
 </style>

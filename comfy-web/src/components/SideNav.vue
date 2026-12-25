@@ -2,16 +2,17 @@
 import { ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
 import { PanelLeft, Sparkle, Compass, Frame, FolderClosed, Image, Video, Clapperboard,
   Activity, LogOut, PanelsTopLeft, Pencil, Plus, Trash2 } from '@lucide/vue'
+import CanvasActionDialog from './CanvasActionDialog.vue'
 import { getCurrentUserName } from '../utils/user'
 import { deleteCanvas, renameCanvas, type CanvasSummary } from '../api/apiService'
 import { forgetCanvasTasks } from '../services/canvasTaskMonitor'
 
 defineProps<{ recent: CanvasSummary[] }>()
 const emit = defineEmits<{ 'boards-changed': [] }>()
-const updating = ref(false)
+const actionDialog = ref<InstanceType<typeof CanvasActionDialog>>()
 const compact = defineModel<boolean>('compact', { required: true })
 const narrow = useMediaQuery('(max-width: 1100px)')
 watch(narrow, value => { compact.value = value }, { immediate: true })
@@ -46,30 +47,15 @@ function closeMobileNav() {
   if (window.matchMedia('(max-width: 760px)').matches) compact.value = true
 }
 
-async function editBoard(board: CanvasSummary, action: 'rename' | 'delete') {
-  if (updating.value) return
-  updating.value = true
-  try {
-    if (action === 'delete') {
-      await ElMessageBox.confirm(`确定删除画布「${board.name}」吗？已生成的素材仍会保留。`, '删除画布', {
-        confirmButtonText: '确认删除', cancelButtonText: '取消', type: 'warning', autofocus: false,
-        customClass: 'board-dialog', confirmButtonClass: 'board-delete',
-      })
-      await deleteCanvas(board.id)
-      forgetCanvasTasks(board.id)
-    } else {
-      const { value } = await ElMessageBox.prompt('画布名称', '重命名画布', {
-        confirmButtonText: '保存', cancelButtonText: '取消', inputValue: board.name,
-        inputValidator: value => (value?.trim() && value.length <= 100) || '请输入 1 至 100 个字符的画布名称',
-        customClass: 'board-dialog',
-      })
-      if (value.trim() === board.name) return
-      await renameCanvas(board.id, value.trim())
-    }
-    emit('boards-changed')
-  } catch (error) {
-    if (error instanceof Error) ElMessage.error(error.message)
-  } finally { updating.value = false }
+async function renameBoard(id: number, name: string) {
+  await renameCanvas(id, name)
+  emit('boards-changed')
+}
+
+async function removeBoard(id: number) {
+  await deleteCanvas(id)
+  forgetCanvasTasks(id)
+  emit('boards-changed')
 }
 
 async function handleLogout() {
@@ -124,8 +110,8 @@ async function handleLogout() {
           <RouterLink class="item" :title="board.name" :to="{ path: '/canvas', query: { id: board.id } }">
             <Frame :size="16" /><span>{{ board.name }}</span>
           </RouterLink>
-          <button title="重命名画布" :aria-label="`重命名画布「${board.name}」`" :disabled="updating" @click.stop="editBoard(board, 'rename')"><Pencil :size="14" /></button>
-          <button title="删除画布" :aria-label="`删除画布「${board.name}」`" :disabled="updating" @click.stop="editBoard(board, 'delete')"><Trash2 :size="14" /></button>
+          <button title="重命名画布" :aria-label="`重命名画布「${board.name}」`" @click.stop="actionDialog?.openCanvasDialog('rename', board)"><Pencil :size="14" /></button>
+          <button title="删除画布" :aria-label="`删除画布「${board.name}」`" @click.stop="actionDialog?.openCanvasDialog('delete', board)"><Trash2 :size="14" /></button>
         </div>
         <RouterLink to="/canvas?create=1" class="item"><Plus :size="16" />新建画布</RouterLink>
       </section>
@@ -134,6 +120,7 @@ async function handleLogout() {
       <LogOut :size="17" /><span v-if="!compact">退出登录</span>
     </button>
   </nav>
+  <CanvasActionDialog ref="actionDialog" :rename-canvas="renameBoard" :delete-canvas="removeBoard" />
 </template>
 
 <style scoped>
@@ -182,14 +169,9 @@ button { cursor: pointer; border: 0; background: transparent; border-radius: var
 .section-title, .board-row { display: flex; align-items: center; min-width: 0; }
 .section-title { justify-content: space-between; margin: 0 4px 4px 10px; }
 .section-title a, .board-row button { padding: 7px; color: var(--color-muted); border-radius: var(--radius-sm); }
-.section-title a:hover, .board-row button:hover { background: var(--color-raised); color: var(--color-text); }
-.board-row button:last-child:hover { color: var(--color-danger); }
-.board-row button:disabled { opacity: .45; cursor: not-allowed; }
+.section-title a:hover, .board-row button:is(:hover, :focus-visible) { background: var(--color-raised); color: var(--color-text); }
+.board-row button:last-child:is(:hover, :focus-visible) { color: var(--color-danger); }
 .board-row .item { flex: 1; padding-right: 4px; }
-:global(.board-dialog.el-message-box) { background: var(--color-gray-deep); border-color: var(--color-border); overflow-wrap: anywhere; }
-:global(.board-dialog .el-button--primary) { color: var(--color-black); }
-:global(.board-dialog .board-delete) { background: var(--color-danger); border-color: var(--color-danger); }
-:global(.board-dialog .board-delete:hover) { opacity: .86; }
 section .item { font-size: 13px; }
 .collapsed { padding-inline: 7px; }
 .collapsed .brand, .collapsed .item { justify-content: center; padding: 0; }

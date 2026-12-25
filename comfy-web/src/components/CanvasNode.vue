@@ -3,7 +3,7 @@ import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow, type NodeProps } from '@vue-flow/core'
 import { ArrowUp, Box, ChevronDown, Expand, FileText, FolderOpen, Image, SlidersHorizontal, WandSparkles, Video, Loader2, Play, Plus } from '@lucide/vue'
 import { ElButton, ElInput, ElSelect, ElOption, ElInputNumber, ElSwitch, ElCard, ElSlider, ElPopover, ElDialog, ElTooltip } from 'element-plus'
-import { DEPTH_NODE_DEFAULTS, DIRECTOR_NODE, GROUP_NODE, canvasActionsKey, canvasReferences, type CanvasAsset, type CanvasNode, type CanvasNodeData } from '../services/canvasGraph'
+import { DEPTH_NODE_DEFAULTS, DIRECTOR_NODE, GROUP_NODE, canvasActionsKey, canvasReferences, seedanceTask, seedanceVersion, type CanvasAsset, type CanvasNode, type CanvasNodeData } from '../services/canvasGraph'
 import mediaReferenceInput from './mediaReferenceInput.vue'
 import ChatSkillPicker from './ChatSkillPicker.vue'
 import SegmentedControl from './SegmentedControl.vue'
@@ -32,27 +32,44 @@ const busy = computed(() => props.data.task?.state === 'pending' || actions.isSu
 const depthInput = computed(() => references.value[0] ?? actions.assets.value[props.data.inputAssetIds?.[0] ?? 0])
 const models = computed(() => isVideo.value ? actions.videoModels.value : actions.imageModels.value)
 const selectedModel = computed(() => models.value.find(model => String(model.id) === String(props.data.model)))
+const seedance = computed(() => isVideo.value && seedanceVersion(selectedModel.value))
+const videoTask = computed(() => seedance.value === '2.5' ? seedanceTask(props.data.parameters, references.value) : undefined)
+const taskOptions = computed(() => {
+  if (videoTask.value?.type === 'text') return [{ value: 'text', label: '文生视频' }]
+  const options = [{ value: 'reference', label: '多模态参考' }]
+  if (videoTask.value?.hasVideo) options.push({ value: 'edit', label: '视频编辑' }, { value: 'extend', label: '视频延长' })
+  return options
+})
+const ratioLocked = computed(() => videoTask.value?.type === 'edit' || videoTask.value?.type === 'extend')
+const durationField = computed(() => selectedModel.value?.parameters?.fields?.find(field => field.key === 'duration'))
+const duration = computed(() => Number(parameterValue('duration', durationField.value?.default ?? -1)))
 const imageOptionLabels: Record<string, string> = {
   auto: '自动', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高',
   opaque: '不透明', transparent: '透明', png: 'PNG', jpeg: 'JPEG', webp: 'WebP',
 }
-const parameterFields = computed(() => (selectedModel.value?.parameters?.fields ?? [])
-  .filter(field => !['aspect_ratio', 'ratio', 'size'].includes(field.key))
-  .map(field => {
+const parameterFields = computed(() => {
+  const fields = selectedModel.value?.parameters?.fields ?? []
+  const hidden = ['aspect_ratio', 'ratio', 'size']
+  if (videoTask.value) hidden.push('omni_reference_task_type', 'extend_direction')
+  const visible = fields.filter(field => !hidden.includes(field.key))
+  if (videoTask.value && !durationField.value) visible.push({ key: 'duration', label: '时长', type: 'number', default: -1 })
+  return visible.map(field => {
     if (!isVideo.value && field.key === 'n' && field.type === 'number' && field.min === 1 && field.max && field.max <= 10 && field.step === 1) {
       return { ...field, type: 'select' as const, options: Array.from({ length: field.max }, (_, index) => index + 1) }
     }
     return field
-  }))
+  })
+})
 const parameterSummary = computed(() => [
   ...parameterFields.value
     .filter(field => field.type === 'select' || field.type === 'slider' || field.type === 'number')
     .map(field => {
       const value = String(parameterValue(field.key, field.default))
+      if (seedance.value && field.key === 'duration' && duration.value === -1) return '自动时长'
       if (isVideo.value) return value + (field.key.includes('duration') ? 's' : '')
       return field.key === 'n' ? value + '张' : imageOptionLabels[value] ?? value
     }),
-  aspectRatio.value,
+  videoTask.value && aspectRatio.value === 'auto' ? '自动比例' : aspectRatio.value,
 ].filter(Boolean).join(' · '))
 const aspectRatios = computed(() => isVideo.value ? VIDEO_ASPECT_RATIOS : IMAGE_ASPECT_RATIOS)
 const aspectRatio = computed(() => String(parameterValue('aspect_ratio', isVideo.value ? '16:9' : '1:1')))
@@ -192,11 +209,18 @@ function setModel(value: string | number) {
   actions.setModel(props.id, String(value))
 }
 function parameterValue(key: string, fallback?: string | number | boolean) {
-  return props.data.parameters?.[key] ?? fallback ?? ''
+  return videoTask.value?.parameters[key] ?? props.data.parameters?.[key] ?? fallback ?? ''
 }
 function setParameter(key: string, value: string | number | boolean | undefined) {
   props.data.parameters ??= {}
   if (value !== undefined) props.data.parameters[key] = value
+}
+function setDurationMode(mode: string) {
+  if (mode === 'auto') setParameter('duration', -1)
+  else if (duration.value === -1) {
+    const seconds = Number(durationField.value?.default)
+    setParameter('duration', seconds > 0 ? seconds : 8)
+  }
 }
 function openPromptEditor() {
   parameterPopoverOpen.value = false
@@ -320,12 +344,17 @@ function resetHandle(event: PointerEvent) {
     </template>
     <section v-if="generating && isParameterNode" class="node-composer nodrag nopan nowheel" @keydown.stop @dblclick.stop>
       <div class="composer-options">
-        <div class="composer-skill"><span class="composer-option-icon"><WandSparkles :size="22" /></span><ChatSkillPicker v-model="selectedSkillId" :skills="skills" :loading="skillsLoading" :error="skillsError" :disabled="busy" @refresh="loadSkills" /></div>
+        <div class="composer-skill"><span class="composer-option-icon"><WandSparkles :size="22" /></span><ChatSkillPicker v-model="selectedSkillId" show-label :skills="skills" :loading="skillsLoading" :error="skillsError" :disabled="busy" @refresh="loadSkills" /></div>
         <button type="button" class="composer-option" :disabled="!canOptimizePrompt" :title="selectedSkillId ? '使用所选技能优化提示词' : isVideo ? '使用视频提示词技能优化' : '使用图片提示词技能优化'" @click="optimizePrompt"><span class="composer-option-icon"><component :is="isVideo ? Video : Image" :size="22" /></span><span>优化提示词</span></button>
         <button type="button" class="composer-option" :disabled="busy" @click="parameterPopoverOpen = !parameterPopoverOpen"><span class="composer-option-icon"><SlidersHorizontal :size="22" /></span><span><small>生成设置</small>参数 <span class="option-plus">+</span></span></button>
         <button type="button" class="composer-collapse" :aria-expanded="!composerCollapsed" :aria-label="composerCollapsed ? '展开参数面板' : '收起参数面板'" @click="composerCollapsed = !composerCollapsed"><ChevronDown :size="15" /></button>
       </div>
       <div v-show="!composerCollapsed" class="composer-body">
+      <div v-if="videoTask" class="video-task">
+        <SegmentedControl variant="tabs" label="视频任务类型" :model-value="videoTask.type" :options="taskOptions" :disabled="busy || !videoTask.hasVideo" @update:model-value="setParameter('omni_reference_task_type', $event)" />
+        <span v-if="videoTask.type === 'edit'">待编辑视频需为 4–30 秒，比例和时长跟随原视频</span>
+        <SegmentedControl v-if="videoTask.type === 'extend'" label="延长方向" :model-value="String(videoTask.parameters.extend_direction)" :options="[{ value: 'forward', label: '向前延长' }, { value: 'backward', label: '向后延长' }]" :disabled="busy" @update:model-value="setParameter('extend_direction', $event)" />
+      </div>
       <div class="composer-head">
         <div class="composer-references">
           <button v-for="reference in references" :key="reference.id" type="button" class="composer-reference" :disabled="busy || !reference.url" :title="`${reference.mention} · ${reference.label}`" :aria-label="`预览${reference.label} ${reference.mention}`" @pointerdown.stop @mousedown.stop @click.stop="previewMedia(reference)">
@@ -343,7 +372,7 @@ function resetHandle(event: PointerEvent) {
           </button>
         </ElTooltip>
       </div>
-      <div class="composer-toolbar">
+      <div class="composer-toolbar" :class="{ 'video-task-toolbar': videoTask }">
         <ElSelect class="composer-model" popper-class="canvas-parameter-popover" :model-value="data.model" :disabled="busy" placeholder="选择模型" aria-label="生成模型" @update:model-value="setModel">
           <ElOption v-for="model in models" :key="model.id" :label="model.description || model.name" :value="String(model.id)" />
         </ElSelect>
@@ -356,10 +385,18 @@ function resetHandle(event: PointerEvent) {
           <div class="parameter-popover nodrag nopan nowheel" @keydown.stop>
             <div class="parameter-ratio">
               <span>比例</span>
-              <SegmentedControl :model-value="aspectRatio" :options="aspectRatios" :disabled="busy" :show-ratio-shapes="true" :label="isVideo ? '视频比例' : '图片比例'" @update:model-value="setParameter('aspect_ratio', $event)" />
+              <SegmentedControl :model-value="aspectRatio" :options="aspectRatios" :disabled="busy || ratioLocked" :show-ratio-shapes="true" :label="isVideo ? '视频比例' : '图片比例'" @update:model-value="setParameter('aspect_ratio', $event)" />
             </div>
             <template v-for="field in parameterFields" :key="field.key">
-              <div v-if="field.type === 'select' && field.options?.length" class="parameter-choices">
+              <div v-if="seedance && field.key === 'duration'" class="parameter-choices slider-field">
+                <span>生成时长<em v-if="duration !== -1" class="param-val">{{ duration }} 秒</em></span>
+                <SegmentedControl label="生成时长" :model-value="duration === -1 ? 'auto' : 'manual'"
+                  :options="[{ value: 'auto', label: '自动' }, { value: 'manual', label: '自定义' }]"
+                  :disabled="busy || videoTask?.type === 'edit'"
+                  @update:model-value="setDurationMode" />
+                <ElSlider v-if="duration !== -1" :model-value="duration" :min="Math.max(4, field.min ?? 4)" :max="field.max ?? (videoTask ? 30 : 15)" :step="1" :disabled="busy" :show-tooltip="false" aria-label="生成秒数" @update:model-value="setParameter('duration', Number($event))" />
+              </div>
+              <div v-else-if="field.type === 'select' && field.options?.length" class="parameter-choices">
                 <span>{{ field.label }}</span>
                 <SegmentedControl
                   :model-value="String(parameterValue(field.key, field.default))"
@@ -622,11 +659,11 @@ function resetHandle(event: PointerEvent) {
 .composer-option-icon { display: grid; flex: 0 0 25px; height: 27px; place-items: center; color: var(--color-text-soft); }
 .composer-skill :deep(.skill-picker) { flex: 1; height: 100%; max-width: 100%; --color-surface-soft: transparent; }
 .composer-skill :deep(.skill-trigger) { justify-content: flex-start; flex: 1; height: 100%; max-width: 100%; padding: 0; color: var(--color-text-soft); font-size: 12px; }
-.composer-skill :deep(.skill-trigger > svg) { display: none; }
 .option-plus { margin-left: 3px; color: var(--color-muted); }
 .composer-collapse { display: grid; flex: 0 0 26px; place-items: center; border: 0; border-radius: 14px; background: var(--color-gray-medium); color: var(--color-muted); cursor: pointer; }
 .composer-collapse[aria-expanded=false] svg { transform: rotate(180deg); }
 .composer-body { padding: 16px; border: 0; border-radius: 20px; background: var(--color-gray-medium); }
+.video-task { display: grid; gap: 8px; margin-bottom: 12px; color: var(--color-muted); font-size: 12px; }
 .composer-head { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
 .composer-references { display: flex; gap: 8px; min-width: 0; max-width: calc(100% - 60px); overflow-x: auto; }
 .composer-reference { position: relative; flex: 0 0 64px; height: 48px; overflow: hidden; padding: 0; border: 1px solid var(--color-border); border-radius: 7px; background: var(--color-gray-light); cursor: pointer; }
@@ -762,6 +799,8 @@ function resetHandle(event: PointerEvent) {
   .composer-model { flex: 1 1 132px; }
   .composer-spacer { display: none; }
   .parameter-summary { flex: 1 1 130px; }
+  .video-task-toolbar .composer-model { flex: 1 1 110px; }
+  .video-task-toolbar .parameter-summary { flex: 0 1 auto; }
   .composer-options { gap: 5px; }
   .composer-option, .composer-skill { gap: 5px; padding: 0 7px; }
   .composer-option-icon { display: none; }

@@ -49,8 +49,14 @@ def normalize_parameters(media_type: str, parameters: dict) -> dict:
                 # 21:9 的约分结果是 7:3。
                 ratio = '21:9' if ratio == '7:3' else ratio
         result['aspect_ratio'] = ratio if ratio is not None else ('1:1' if media_type == 'image' else '16:9')
-    if media_type == 'video' and result['aspect_ratio'] == 'adaptive':
-        result['aspect_ratio'] = 'auto'
+    if media_type == 'video':
+        task = result.get('omni_reference_task_type')
+        if result['aspect_ratio'] == 'adaptive' or task in ('edit', 'extend'):
+            result['aspect_ratio'] = 'auto'
+        if task == 'edit':
+            result['duration'] = -1
+        if task == 'extend' and result.get('extend_direction', 'backward') not in ('forward', 'backward'):
+            raise ValueError('不支持的延长方向')
     allowed = IMAGE_ASPECT_RATIOS if media_type == 'image' else VIDEO_ASPECT_RATIOS
     if result['aspect_ratio'] not in allowed:
         raise ValueError(f'不支持的{"图片" if media_type == "image" else "视频"}比例: {result["aspect_ratio"]}')
@@ -61,6 +67,9 @@ def provider_parameters(media_type: str, provider: str, model: str, parameters: 
     result = normalize_parameters(media_type, parameters)
     ratio = result.pop('aspect_ratio')
     if media_type == 'video':
+        # 方舟通过提示词识别延长方向，不接受独立的方向字段。
+        if provider == 'ark':
+            result.pop('extend_direction', None)
         result['ratio'] = 'adaptive' if ratio == 'auto' else ratio
     elif provider == 'openai':
         size = OPENAI_IMAGE_SIZES[ratio]

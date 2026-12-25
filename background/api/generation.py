@@ -166,8 +166,10 @@ async def submit_generation_task(req, user: dict, media_type: str, *, task_id: s
         return TaskResponse(task_id=task_id, history_id=existing['id'])
 
     input_asset_ids = req.input_asset_ids or []
-    if input_asset_ids:
-        load_chat_assets(input_asset_ids, user_id)
+    assets = load_chat_assets(input_asset_ids, user_id) if input_asset_ids else []
+    if media_type == 'video' and req.parameters.get('omni_reference_task_type') in ('edit', 'extend'):
+        if not any(asset['asset_type'] == 'video' for asset in assets):
+            raise HTTPException(status_code=400, detail='视频编辑和视频延长需要至少一段参考视频')
     model_info = generation_repo.get_model_info(req.model)
     if not model_info:
         raise HTTPException(status_code=404, detail=f'模型 {req.model} 不存在')

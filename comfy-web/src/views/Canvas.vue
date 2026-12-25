@@ -20,7 +20,7 @@ import MediaViewer from '../components/MediaViewer.vue'
 import AiChatPanel from '../components/AiChatPanel.vue'
 import CanvasDirector from '../components/CanvasDirector.vue'
 import { authFetch, createCanvas, deleteCanvas, generateCanvasDepth, getApiModels, getCanvas, listCanvases, renameCanvas, saveCanvas, uploadInputImage, type ApiModel, type CanvasSummary, type CanvasDocument } from '../api/apiService'
-import { DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, canvasActionsKey, canvasAssetNodes, canvasReferences, collectInputs, makeNode, nodeKinds, validConnection, type CanvasAsset, type CanvasNode, type CanvasEdge, type CanvasParameterValue, type PromptOptimizationTarget } from '../services/canvasGraph'
+import { DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, canvasActionsKey, canvasAssetNodes, canvasReferences, collectInputs, makeNode, nodeKinds, seedanceTask, seedanceVersion, validConnection, type CanvasAsset, type CanvasNode, type CanvasEdge, type CanvasParameterValue, type PromptOptimizationTarget } from '../services/canvasGraph'
 import { arrangeCanvas } from '../services/arrangeCanvas'
 import { forgetCanvasTasks, refreshCanvasTasks, setActiveCanvas, subscribeCanvasTasks, trackCanvasTasks } from '../services/canvasTaskMonitor'
 import '@vue-flow/core/dist/style.css'
@@ -219,6 +219,17 @@ function syncModelParameters(node: CanvasNode, model?: ApiModel) {
     if (field.key === 'aspect_ratio' || field.key === 'ratio' || field.key === 'size') continue
     if (current[field.key] !== undefined) next[field.key] = current[field.key]
     else if (field.default !== undefined) next[field.key] = field.default
+  }
+  if (mediaType === 'video') {
+    const version = seedanceVersion(model)
+    if (version === '2.5') {
+      for (const key of ['omni_reference_task_type', 'extend_direction']) {
+        if (current[key] !== undefined) next[key] = current[key]
+      }
+      next.duration ??= current.duration ?? -1
+    } else if (!version && next.duration === -1) {
+      next.duration = fields.find(field => field.key === 'duration')?.default ?? 8
+    }
   }
   next.aspect_ratio = current.aspect_ratio
   node.data.parameters = next
@@ -885,10 +896,16 @@ async function run(id: string) {
     const prompt = [...input.texts, data.prompt].filter(Boolean).join('\n').trim()
     if (!prompt) throw new Error('请填写提示词或连接文本节点')
     if (!data.model) throw new Error('请选择模型')
+    const useTask = node.type === 'remote-videoGenerationNode' && seedanceVersion(modelForNode(node)) === '2.5'
+    const parameters = useTask
+      ? seedanceTask(data.parameters, canvasReferences(nodes.value, assets.value, edges.value, id)).parameters
+      : data.parameters
+    // inputAssetIds 还包含历史任务的素材，断开连线后不应再次发送。
+    const assetIds = useTask ? input.assetIds : [...new Set([...input.assetIds, ...(data.inputAssetIds ?? [])])]
     await persist()
     const response = await authFetch(`/api/api-proxy/canvases/${activeId.value}/nodes/${id}/generate`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: Number(data.model), prompt, parameters: data.parameters, input_asset_ids: [...new Set([...input.assetIds, ...(data.inputAssetIds ?? [])])] }),
+      body: JSON.stringify({ model: Number(data.model), prompt, parameters, input_asset_ids: assetIds }),
     })
     const result = await response.json()
     if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : '任务提交失败')
@@ -1030,6 +1047,23 @@ provide(canvasActionsKey, {
   },
 })
 const unsubscribeTasks = subscribeCanvasTasks(board => { void syncGenerationNodes(board.id, board) })
+async function openCanvasFromRoute() {
+  const { id, create, all } = router.currentRoute.value.query
+  if (create === '1') {
+    void router.replace({ path: '/canvas', query: { all: '1' } })
+    chatPanel.value?.openCreateCanvasDialog()
+  } else if (all !== '1' && !window.history.state?.studioPrompt) {
+    const board = id ? boards.value.find(item => item.id === Number(id)) : boards.value[0]
+    if (board) await openBoard(board.id)
+  }
+}
+
+watch(() => router.currentRoute.value.query, () => {
+  if (homeMode.value && !listLoading.value && router.currentRoute.value.path === '/canvas') {
+    void openCanvasFromRoute()
+  }
+})
+
 onMounted(async () => {
   window.addEventListener('wheel', preventBrowserZoom, { capture: true, passive: false })
   window.addEventListener('keydown', keydown)
@@ -1041,14 +1075,7 @@ onMounted(async () => {
     loadError.value = message(error)
   } finally { listLoading.value = false }
   if (disposed) return
-  const { id, create, all } = router.currentRoute.value.query
-  if (create === '1') {
-    void router.replace({ path: '/canvas', query: { all: '1' } })
-    chatPanel.value?.openCreateCanvasDialog()
-  } else if (all !== '1' && !window.history.state?.studioPrompt) {
-    const board = id ? boards.value.find(item => item.id === Number(id)) : boards.value[0]
-    if (board) await openBoard(board.id)
-  }
+  await openCanvasFromRoute()
   const results = await Promise.allSettled([getApiModels('image'), getApiModels('video')])
   if (results[0].status === 'fulfilled') imageModels.value = results[0].value
   if (results[1].status === 'fulfilled') videoModels.value = results[1].value

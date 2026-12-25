@@ -47,8 +47,15 @@ function panelWithStream(sendWorkflowMessageStream, overrides = {}) {
   }, ['handleSubmit', 'stopProcessing', 'canStop', 'messages', 'currentSessionId', 'isProcessing', 'loadSessions', 'selectSession', 'sessions', 'createNewSession',
     'openGenerationDialog', 'confirmGeneration', 'generationType', 'generationModelId', 'imageCount', 'imageAspectRatio', 'imageQuality', 'imageResolution',
     'videoRatio', 'videoResolution', 'videoDuration', 'videoDurationMin', 'videoDurationMax', 'videoDurationStep', 'availableModels', 'activeTasks', 'pollTasksOnce',
-    'canvasDialog', 'canvasName', 'canvasDialogError', 'confirmCanvasDialog', 'openCanvasDialog', 'selectAssets', 'selectedAssets', 'referenceItems', 'uploadAsset',
+    'actionDialog', 'selectAssets', 'selectedAssets', 'referenceItems', 'uploadAsset',
     'pendingGenerationPrompt', 'pendingPlan', 'generationDialogError', 'generationDialogOpen', 'loadSkills', 'skills', 'selectedSkillId', 'skillsError', 'skillsLoading', 'startPromptOptimization', 'optimizationTarget'])
+}
+
+function canvasDialogWithActions(actions = {}) {
+  const { descriptor } = parse(readFileSync(new URL('../src/components/CanvasActionDialog.vue', import.meta.url), 'utf8'))
+  return loadScript(descriptor.scriptSetup.content, {
+    ref, computed, defineProps: () => actions, defineExpose: () => {},
+  }, ['canvasDialog', 'canvasName', 'canvasDialogError', 'confirmCanvasDialog', 'openCanvasDialog', 'openCreateCanvasDialog'])
 }
 
 const submission = { prompt: '人生的意义是什么', model: { id: '7' }, useWebSearch: false, attachedFile: null }
@@ -546,11 +553,13 @@ test('入口首次提交先命名，确认后使用自定义名称创建并发�
     defineProps: () => ({ homeMode: true, prepareCanvas: async name => { order.push(['创建画布', name]); return 23 } }),
     getUserSessions: async id => { assert.equal(id, 23); return [] },
   })
+  const dialog = canvasDialogWithActions()
+  panel.actionDialog.value = dialog
   await panel.handleSubmit(submission)
   assert.deepEqual(order, [])
-  assert.equal(panel.canvasDialog.value.type, 'create')
-  panel.canvasName.value = '  海报方案  '
-  await panel.confirmCanvasDialog()
+  assert.equal(dialog.canvasDialog.value.type, 'create')
+  dialog.canvasName.value = '  海报方案  '
+  await dialog.confirmCanvasDialog()
   assert.deepEqual(order, [['创建画布', '海报方案'], ['发送', 23]])
   assert.equal(panel.messages.value.at(-1).message, answer)
 })
@@ -740,40 +749,42 @@ test('删除最后一张画布后清空选择，不再自动创建', async () =>
   assert.equal(homeCanvasId.value, undefined)
 })
 
-test('空名称不提交，重命名和删除只操作菜单选中的画布', async () => {
+test('原名和空名称不提交，重命名和删除只操作菜单选中的画布', async () => {
   const calls = []
-  const panel = panelWithStream(async () => response, {
-    defineProps: () => ({
-      renameCanvas: async (id, name) => { calls.push(['重命名', id, name]) },
-      deleteCanvas: async id => { calls.push(['删除', id]) },
-    }),
+  const dialog = canvasDialogWithActions({
+    renameCanvas: async (id, name) => { calls.push(['重命名', id, name]) },
+    deleteCanvas: async id => { calls.push(['删除', id]) },
   })
   const board = { id: 45, name: '旧名称' }
-  panel.openCanvasDialog('rename', board)
-  panel.canvasName.value = '   '
-  await panel.confirmCanvasDialog()
-  assert.equal(panel.canvasDialogError.value, '请输入画布名称')
+  dialog.openCanvasDialog('rename', board)
+  await dialog.confirmCanvasDialog()
+  assert.equal(dialog.canvasDialog.value, undefined)
   assert.deepEqual(calls, [])
-  panel.canvasName.value = '  新名称  '
-  await panel.confirmCanvasDialog()
+  dialog.openCanvasDialog('rename', board)
+  dialog.canvasName.value = '   '
+  await dialog.confirmCanvasDialog()
+  assert.equal(dialog.canvasDialogError.value, '请输入画布名称')
+  assert.deepEqual(calls, [])
+  dialog.canvasName.value = '  新名称  '
+  await dialog.confirmCanvasDialog()
   assert.deepEqual(calls, [['重命名', 45, '新名称']])
-  assert.equal(panel.canvasDialog.value, undefined)
-  panel.openCanvasDialog('delete', board)
+  assert.equal(dialog.canvasDialog.value, undefined)
+  dialog.openCanvasDialog('delete', board)
   assert.equal(calls.length, 1)
-  await panel.confirmCanvasDialog()
+  await dialog.confirmCanvasDialog()
   assert.deepEqual(calls.at(-1), ['删除', 45])
 })
 
 test('重命名失败保留弹窗和错误，允许再次提交', async () => {
-  const panel = panelWithStream(async () => response, {
-    defineProps: () => ({ renameCanvas: async () => { throw new Error('名称保存失败') } }),
+  const dialog = canvasDialogWithActions({
+    renameCanvas: async () => { throw new Error('名称保存失败') },
   })
-  panel.openCanvasDialog('rename', { id: 45, name: '旧名称' })
-  panel.canvasName.value = '新名称'
-  await panel.confirmCanvasDialog()
-  assert.equal(panel.canvasDialog.value.type, 'rename')
-  assert.equal(panel.canvasName.value, '新名称')
-  assert.equal(panel.canvasDialogError.value, '名称保存失败')
+  dialog.openCanvasDialog('rename', { id: 45, name: '旧名称' })
+  dialog.canvasName.value = '新名称'
+  await dialog.confirmCanvasDialog()
+  assert.equal(dialog.canvasDialog.value.type, 'rename')
+  assert.equal(dialog.canvasName.value, '新名称')
+  assert.equal(dialog.canvasDialogError.value, '名称保存失败')
 })
 
 test('切换历史窗口与新窗口时清空上一窗口内容', async () => {
