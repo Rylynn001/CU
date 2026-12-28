@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { refDebounced, useElementSize, useIntersectionObserver } from '@vueuse/core'
+import { useElementSize, useIntersectionObserver } from '@vueuse/core'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { Activity, ArrowUp, AtSign, FolderClosed, Frame, Play, Plus, Search, Sparkle, Upload, X } from '@lucide/vue'
@@ -65,9 +65,9 @@ const mediaOptions = [
   { value: 'video', label: '视频' },
 ] as const
 const mediaType = ref<'all' | Inspiration['mediaType']>('all')
-const keyword = refDebounced(search, 350)
+const keyword = ref('')
 const query = computed(() => {
-  const term = keyword.value.trim()
+  const term = keyword.value
   if (!term) return category.value
   return category.value === '精选' ? term : `${category.value} ${term}`
 })
@@ -115,6 +115,10 @@ const detailRatio = computed(() => {
   return IMAGE_ASPECT_RATIOS.find(item => Math.abs(item.width / item.height / aspect - 1) < 0.01)?.label
     || idea.ratio
 })
+
+function submitSearch(event: KeyboardEvent) {
+  if (!event.isComposing) keyword.value = search.value.trim()
+}
 
 watch([query, mediaType], (_, __, onCleanup) => {
   controller = new AbortController()
@@ -380,7 +384,7 @@ function formatCanvasTime(updatedAt: number) {
       <div class="filters">
         <SegmentedControl v-model="category" variant="tabs" label="灵感分类" :options="categories" />
         <SegmentedControl v-model="mediaType" class="media-types" variant="tabs" label="媒体类型" :options="mediaOptions" />
-        <label><Search :size="16" /><input v-model="search" type="search" placeholder="搜索灵感" aria-label="搜索灵感" /></label>
+        <label><Search :size="16" /><input v-model="search" type="search" placeholder="搜索灵感" aria-label="搜索灵感" @keydown.enter="submitSearch" /></label>
       </div>
       <h2>创作灵感</h2>
       <div v-if="ideas.length" ref="gallery" class="gallery" :style="{ gap: galleryGap + 'px' }">
