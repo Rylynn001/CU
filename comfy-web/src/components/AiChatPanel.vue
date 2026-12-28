@@ -2,6 +2,8 @@
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import AiChatComposer from '@/components/AiChatComposer.vue'
 import ChatSkillPicker from '@/components/ChatSkillPicker.vue'
+import { useChatSkills } from '@/composables/useChatSkills'
+import { chatReferences, remapMentions, toChatAsset, type ChatDraft } from '@/services/chatDraft'
 import AiExecutionTrace from '@/components/AiExecutionTrace.vue'
 import AiBlobWarpAvatar from '@/components/AiBlobWarpAvatar.vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
@@ -20,10 +22,10 @@ import type { ChatSubmitData, AIModel } from '@/types/ai-models'
 import type { CanvasReference, PromptOptimizationTarget } from '@/services/canvasGraph'
 import { uploadInputImage, type CanvasSummary } from '@/api/apiService'
 import {
-  sendWorkflowMessageStream, getLanguageModels, getUserSessions, getChatSkills,
+  sendWorkflowMessageStream, getLanguageModels, getUserSessions,
   getSessionHistory, retryGenerationPlan,
   type WorkflowMessageRequest, type WorkflowMessageResponse, type WorkflowSession, type WorkflowTask,
-  type ConversationMessage, type ChatAsset, type GenerationRequest, type GenerationModel, type ChatSkill,
+  type ConversationMessage, type ChatAsset, type GenerationRequest, type GenerationModel,
 } from '@/api/workflow'
 
 const props = defineProps<{ modelValue: boolean; canvasId?: number; prepareCanvas: (name?: string) => Promise<number | void>; references?: CanvasReference[]; boards?: CanvasSummary[]; homeMode?: boolean; homeLoading?: boolean; homeError?: string; renameCanvas?: (id: number, name: string) => Promise<void>; deleteCanvas?: (id: number) => Promise<void>; createCanvas?: (name: string) => Promise<void> }>()
@@ -43,10 +45,7 @@ const messages = ref<ChatMessage[]>([])
 const contextUsage = computed(() => [...messages.value].reverse().find(message => message.context_usage)?.context_usage)
 const availableModels = ref<AIModel[]>([])
 const isLoadingModels = ref(true)
-const skills = ref<ChatSkill[]>([])
-const selectedSkillId = ref('')
-const skillsLoading = ref(false)
-const skillsError = ref('')
+const { skills, selectedSkillId, skillsLoading, skillsError, loadSkills } = useChatSkills()
 const skillSearch = ref('')
 const starterSkills = [
   { name: 'Goal', description: '描述你的目标' },
@@ -62,19 +61,6 @@ const visibleSkills = computed(() => {
 })
 const optimizationTarget = ref<PromptOptimizationTarget>()
 
-async function loadSkills() {
-  if (skillsLoading.value) return
-  skillsLoading.value = true
-  skillsError.value = ''
-  try {
-    skills.value = await getChatSkills()
-    if (selectedSkillId.value && !skills.value.some(skill => skill.id === selectedSkillId.value)) {
-      selectedSkillId.value = ''
-      ElMessage.info('原先选择的技能已移除，请重新选择')
-    }
-  } catch (error) { skillsError.value = error instanceof Error ? error.message : '技能列表加载失败' }
-  finally { skillsLoading.value = false }
-}
 const currentSessionId = ref<string | undefined>()
 const sessions = ref<WorkflowSession[]>([])
 const historyOpen = ref(false)
@@ -83,19 +69,7 @@ const historyError = ref('')
 const activeTasks = ref<WorkflowTask[]>([])
 const selectedAssets = ref<ChatAsset[]>([])
 const uploadInput = ref<HTMLInputElement>()
-const referenceItems = computed(() => {
-  const items = new Map((optimizationTarget.value?.references ?? props.references ?? []).map(item => [item.id, item]))
-  for (const asset of selectedAssets.value) {
-    if (items.has(asset.id)) continue
-    const type = asset.asset_type === 'video' ? 'video' : 'image'
-    items.set(asset.id, { id: asset.id, url: asset.url, type, label: type === 'video' ? '视频素材' : '图片素材', referenceId: 0, mention: `@${type === 'video' ? '视频' : '图片'}${asset.id}` })
-  }
-  const counters = { image: 0, video: 0 }
-  return [...items.values()].map(item => {
-    const referenceId = ++counters[item.type]
-    return { ...item, referenceId, mention: `@${item.type === 'video' ? '视频' : '图片'}${referenceId}` }
-  })
-})
+const referenceItems = computed(() => chatReferences(selectedAssets.value, optimizationTarget.value?.references ?? props.references))
 const pendingPlan = ref<Extract<GenerationRequest, { media_type: 'plan' }> | null>(null)
 const planOptions = ref<Partial<Record<'image' | 'video', Record<string, unknown>>>>({})
 const retryingPlan = ref<string | null>(null)
@@ -254,7 +228,7 @@ function selectAssets(assets: Array<{ id: number; location: string; asset_type?:
   for (const a of assets) {
     if (selectedAssets.value.length >= 10) break
     if (selectedAssets.value.some(s => s.id === a.id)) continue
-    selectedAssets.value.push({ id: a.id, asset_type: a.asset_type === 'video' ? 'video' : 'picture', url: `/api/api-proxy/output/${a.location.split(/[/\\]/).pop()}` })
+    selectedAssets.value.push(toChatAsset(a))
   }
 }
 
@@ -282,7 +256,7 @@ async function uploadAsset(event: Event) {
   try {
     const asset = await uploadInputImage(file)
     if (!selectedAssets.value.some(item => item.id === asset.id)) {
-      selectedAssets.value.push({ id: asset.id, asset_type: 'picture', url: `/api/api-proxy/output/${asset.location.split(/[/\\]/).pop()}` })
+      selectedAssets.value.push(toChatAsset(asset))
     }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '图片上传失败')
@@ -596,8 +570,14 @@ watch(() => [props.canvasId, props.homeMode] as const, async ([canvasId, homeMod
 })
 
 
+function applyDraft(draft: ChatDraft) {
+  selectedAssets.value = draft.assets
+  composer.value?.setPrompt(remapMentions(draft.prompt, chatReferences(draft.assets), referenceItems.value))
+  selectedSkillId.value = draft.skillId
+}
+
 onUnmounted(() => { stopProcessing(); if (taskPoller) clearInterval(taskPoller) })
-defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog, setPrompt: (text: string) => composer.value?.setPrompt(text), addAssets: selectAssets })
+defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog, applyDraft, setPrompt: (text: string) => composer.value?.setPrompt(text), addAssets: selectAssets })
 </script>
 
 <template>

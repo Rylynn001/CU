@@ -9,6 +9,7 @@ const props = withDefaults(defineProps<{
   disabled?: boolean
   rows?: number
   placeholder?: string
+  ariaLabel?: string
   showReferences?: boolean
 }>(), { rows: 3, showReferences: true, placeholder: '描述你想生成的内容（输入 @ 引用素材）' })
 const emit = defineEmits<{
@@ -23,6 +24,15 @@ const matches = computed(() => props.items.filter(item => item.url && `${item.la
 const open = computed(() => start.value >= 0 && matches.value.length > 0 && !props.disabled)
 
 function close() { start.value = -1 }
+function openPicker() {
+  const textarea = input.value?.textarea
+  textarea?.focus()
+  const cursor = textarea?.selectionStart ?? props.modelValue.length
+  start.value = props.modelValue[cursor - 1] === '@' ? cursor - 1 : cursor
+  query.value = ''
+  activeIndex.value = 0
+}
+defineExpose({ openPicker })
 function update(value: string) {
   emit('update:modelValue', value)
   const textarea = input.value?.textarea
@@ -73,7 +83,7 @@ function keydown(event: KeyboardEvent) {
     </div>
     <div class="reference-prompt">
       <MentionTextarea ref="input" :model-value="modelValue" :rows="rows" :disabled="disabled" :placeholder="placeholder"
-        aria-label="生成提示词" @update:model-value="update" @keydown="keydown" @blur="close" />
+        :aria-label="ariaLabel || '生成提示词'" @update:model-value="update" @keydown="keydown" @blur="close" />
       <div v-if="open" class="reference-picker" role="listbox" aria-label="选择引用素材">
         <button v-for="(item, index) in matches" :key="item.id" type="button" role="option" :aria-selected="activeIndex === index"
           :class="{ active: activeIndex === index }" @mousedown.prevent @click="insert(item, true)">

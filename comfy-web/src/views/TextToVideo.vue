@@ -643,9 +643,13 @@ function handleProjectManagerClose() {
 }
 
 onActivated(() => {
-  const { studioTab, studioPrompt } = window.history.state
+  const { studioTab, studioPrompt, studioAssets } = window.history.state
   if (studioTab === 'txt2video' || studioTab === 'img2video') activeTab.value = studioTab
   if (studioPrompt) prompt.value = studioPrompt
+  if (studioTab === 'img2video' && studioAssets?.length) {
+    clearAllInputs()
+    handleAssetSelect(studioAssets)
+  }
 })
 
 // ── 初始化 ──

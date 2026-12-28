@@ -31,12 +31,6 @@ import '@vue-flow/minimap/dist/style.css'
 
 const flow = useVueFlow('creative-canvas')
 const router = useRouter()
-// 新标签页不能直接接收路由状态，取出该页的提示词后沿用原有流程。
-const canvasPrompt = window.sessionStorage?.getItem('canvasPrompt')
-if (canvasPrompt) {
-  window.history.replaceState({ ...window.history.state, studioPrompt: canvasPrompt }, '')
-  window.sessionStorage.removeItem('canvasPrompt')
-}
 const { removeEdges } = flow
 const nodes = ref<CanvasNode[]>([])
 const edges = ref<CanvasEdge[]>([])
@@ -1172,9 +1166,18 @@ provide(canvasActionsKey, {
 const unsubscribeTasks = subscribeCanvasTasks(board => { void syncGenerationNodes(board.id, board) })
 async function openCanvasFromRoute() {
   const { id, create, all } = router.currentRoute.value.query
+  const draftKey = `canvasDraft:${id}`
+  const draft = id && sessionStorage.getItem(draftKey)
   if (create === '1') {
     void router.replace({ path: '/canvas', query: { all: '1' } })
     chatPanel.value?.openCreateCanvasDialog()
+  } else if (draft) {
+    if (await openBoard(Number(id))) {
+      chatPanelOpen.value = true
+      await nextTick()
+      chatPanel.value?.applyDraft(JSON.parse(draft))
+      sessionStorage.removeItem(draftKey)
+    }
   } else if (all !== '1' && !window.history.state?.studioPrompt) {
     const board = id ? boards.value.find(item => item.id === Number(id)) : boards.value[0]
     if (board) await openBoard(board.id)

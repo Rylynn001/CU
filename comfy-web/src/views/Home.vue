@@ -3,12 +3,21 @@ import { computed, ref, watch } from 'vue'
 import { refDebounced, useElementSize, useIntersectionObserver } from '@vueuse/core'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
-import { Activity, ArrowUp, AtSign, FolderClosed, Frame, Play, Plus, Search, SlidersHorizontal, Sparkle, WandSparkles } from '@lucide/vue'
+import { Activity, ArrowUp, AtSign, FolderClosed, Frame, Play, Plus, Search, Sparkle, Upload, X } from '@lucide/vue'
+import AssetPicker from '../components/AssetPicker.vue'
+import CanvasActionDialog from '../components/CanvasActionDialog.vue'
+import ChatSkillPicker from '../components/ChatSkillPicker.vue'
+import MediaReferenceInput from '../components/mediaReferenceInput.vue'
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { useChatSkills } from '../composables/useChatSkills'
+import type { Asset } from '../composables/useAssetLibrary'
+import { chatReferences, remapMentions, toChatAsset, type ChatDraft } from '../services/chatDraft'
 import CanvasPreview from '../components/CanvasPreview.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import { IMAGE_ASPECT_RATIOS } from '../constants/aspectRatios'
 import { getCurrentUserName } from '../utils/user'
-import { searchInspirations, type CanvasSummary, type Inspiration } from '../api/apiService'
+import { createCanvas, listCanvases, searchInspirations, uploadInputImage, type CanvasSummary, type Inspiration } from '../api/apiService'
 
 defineProps<{ recent: CanvasSummary[] }>()
 
@@ -17,7 +26,20 @@ const userName = getCurrentUserName() || '个人空间'
 const modes = [{ value: 'generate', label: '生成' }, { value: 'canvas', label: '画布' }]
 const mode = ref('canvas')
 const prompt = ref('')
-const input = ref<HTMLTextAreaElement>()
+const input = ref<InstanceType<typeof MediaReferenceInput>>()
+const canvasDialog = ref<InstanceType<typeof CanvasActionDialog>>()
+const canvasId = ref<string>()
+const canvasOpen = ref(false)
+const boards = ref<CanvasSummary[]>([])
+const boardsLoading = ref(false)
+const { skills, selectedSkillId, skillsLoading, skillsError, loadSkills } = useChatSkills()
+const skillsOpen = ref(false)
+const fileInput = ref<HTMLInputElement>()
+const pickerOpen = ref(false)
+const uploading = ref(false)
+const assets = ref<Asset[]>([])
+const references = computed(() => chatReferences(assets.value.map(toChatAsset)))
+const hasVideo = computed(() => assets.value.some(asset => asset.asset_type === 'video'))
 const category = ref('精选')
 const search = ref('')
 const tools = [
@@ -148,17 +170,90 @@ function pauseVideoPreview(event: MouseEvent) {
   if (video.readyState > 0) video.currentTime = 0
 }
 
-function openEditor(path: string, tab?: string) {
-  if (path === '/canvas') {
-    const canvasTab = window.open('', '_blank')
-    if (canvasTab) {
-      canvasTab.opener = null
-      canvasTab.sessionStorage.setItem('canvasPrompt', prompt.value.trim())
-      canvasTab.location.replace(router.resolve(path).href)
-      return
-    }
+watch(canvasOpen, async open => {
+  if (!open || boardsLoading.value) return
+  boardsLoading.value = true
+  try {
+    boards.value = (await listCanvases()).sort((a, b) => b.updated_at - a.updated_at)
+    if (canvasId.value !== 'new' && !boards.value.some(board => String(board.id) === canvasId.value)) canvasId.value = undefined
+  } catch { ElMessage.error('画布列表加载失败，请重新打开选择框') }
+  finally { boardsLoading.value = false }
+})
+
+function addAssets(items: Asset[]) {
+  for (const item of items) {
+    if (!assets.value.some(asset => asset.id === item.id)) assets.value.push(item)
   }
-  router.push({ path, state: { studioPrompt: prompt.value.trim(), studioTab: tab || '' } })
+}
+
+function removeAsset(id: number) {
+  const previous = references.value
+  assets.value = assets.value.filter(asset => asset.id !== id)
+  prompt.value = remapMentions(prompt.value, previous, references.value)
+}
+
+async function uploadFiles(event: Event) {
+  const target = event.target as HTMLInputElement
+  const files = Array.from(target.files ?? [])
+  target.value = ''
+  if (files.length + assets.value.length > 10) return ElMessage.warning('最多添加 10 个素材')
+  uploading.value = true
+  try {
+    for (const file of files) addAssets([await uploadInputImage(file)])
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : '素材上传失败') }
+  finally { uploading.value = false }
+}
+
+function onPromptKeydown(event: KeyboardEvent) {
+  if (mode.value === 'canvas' && event.key === '/' && !event.isComposing && !event.ctrlKey && !event.metaKey) {
+    const textarea = event.target as HTMLTextAreaElement
+    if (textarea.selectionStart && !/\s/.test(textarea.value[textarea.selectionStart - 1]!)) return
+    event.preventDefault()
+    skillsOpen.value = true
+  }
+}
+
+function openCanvas(id: number, tab: Window | null) {
+  const target = { path: '/canvas', query: { id } }
+  const draft: ChatDraft = { prompt: prompt.value.trim(), skillId: selectedSkillId.value, assets: assets.value.map(toChatAsset) }
+  const destination = tab || window
+  if (tab) tab.opener = null
+  destination.sessionStorage.setItem(`canvasDraft:${id}`, JSON.stringify(draft))
+  if (tab) tab.location.replace(router.resolve(target).href)
+  else void router.push(target)
+}
+
+async function createFromPrompt(name: string) {
+  const tab = window.open('', '_blank')
+  try {
+    const board = await createCanvas(name)
+    boards.value.unshift(board)
+    canvasId.value = String(board.id)
+    openCanvas(board.id, tab)
+  } catch (error) {
+    tab?.close()
+    throw error
+  }
+}
+
+function submitPrompt() {
+  if (!prompt.value.trim() || uploading.value) return
+  if (mode.value === 'generate') return openEditor(hasVideo.value ? '/video' : '/image')
+  if (!canvasId.value) { canvasOpen.value = true; return }
+  if (canvasId.value === 'new') return canvasDialog.value?.openCreateCanvasDialog()
+  openCanvas(Number(canvasId.value), window.open('', '_blank'))
+}
+
+function openEditor(path: string, tab = 'txt2img') {
+  if (uploading.value) return
+  let text = prompt.value.trim()
+  if (assets.value.length) {
+    if (path === '/image' && hasVideo.value) return ElMessage.warning('图片生成不支持视频素材，请移除视频或选择图生视频')
+    tab = path === '/video' ? 'img2video' : 'img2img'
+    const media = references.value.map((item, i) => ({ ...item, mention: `@${item.type === 'video' ? '视频' : '图'}${i + 1}` }))
+    text = remapMentions(text, references.value, media)
+  }
+  router.push({ path, state: { studioPrompt: text, studioTab: tab, studioAssets: assets.value.map(asset => ({ ...asset })) } })
 }
 
 async function copyPrompt(text: string) {
@@ -211,21 +306,56 @@ function formatCanvasTime(updatedAt: number) {
           <strong>{{ item.label }}</strong>
         </button>
       </div>
-      <form class="composer" @submit.prevent="prompt.trim() && openEditor(mode === 'canvas' ? '/canvas' : '/image', mode === 'canvas' ? '' : 'txt2img')">
-        <textarea ref="input" v-model="prompt" aria-label="创作想法" :placeholder="mode === 'canvas' ? '输入想法或剧本，支持 / 使用技能，@ 添加主体，和 AI 一起创作' : '描述想要的画面，前往图片生成，或点击上方卡片选择创作方式'" />
+      <form class="composer" @submit.prevent="submitPrompt">
+        <div v-if="references.length || uploading" class="attachments" aria-label="已添加素材">
+          <div v-for="item in references" :key="item.id" class="attachment">
+            <video v-if="item.type === 'video'" :src="item.url" muted playsinline preload="metadata" />
+            <img v-else :src="item.url" :alt="item.mention" />
+            <small>{{ item.mention }}</small>
+            <button type="button" :aria-label="'移除' + item.mention" @click="removeAsset(item.id)"><X :size="13" /></button>
+          </div>
+          <span v-if="uploading" role="status">正在上传…</span>
+        </div>
+        <MediaReferenceInput ref="input" v-model="prompt" :items="references" :show-references="false" aria-label="创作想法"
+          :placeholder="mode === 'canvas' ? '输入想法或剧本，使用 / 选择技能，输入 @ 引用素材' : '描述想要的画面，或点击上方卡片选择创作方式'"
+          @keydown="onPromptKeydown" />
         <div class="composer-footer">
           <div class="composer-tools" aria-label="创作工具">
-            <button type="button" title="聚焦输入框" aria-label="聚焦输入框" @click="input?.focus()"><Plus :size="18" /></button>
-            <span><SlidersHorizontal :size="15" />创作设置</span>
-            <span><WandSparkles :size="15" />技能</span>
-            <span><AtSign :size="15" />@</span>
+            <input ref="fileInput" type="file" hidden multiple accept="image/*,video/*" @change="uploadFiles" />
+            <DropdownMenu>
+              <DropdownMenuTrigger as-child>
+                <button type="button" class="tool-icon" title="添加素材" aria-label="添加素材" :disabled="uploading || assets.length >= 10"><Plus :size="18" /></button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent class="ai-elements composer-menu" align="start">
+                <DropdownMenuItem @select="fileInput?.click()"><Upload :size="15" />从本地上传</DropdownMenuItem>
+                <DropdownMenuItem @select="pickerOpen = true"><FolderClosed :size="15" />从资产库选择</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <template v-if="mode === 'canvas'">
+              <Select v-model="canvasId" v-model:open="canvasOpen">
+                <SelectTrigger class="ai-elements board-select" aria-label="选择画布" size="sm">
+                  <Frame :size="15" /><SelectValue placeholder="选择画布" />
+                </SelectTrigger>
+                <SelectContent class="ai-elements composer-menu" align="start">
+                  <SelectItem value="new">新建画布</SelectItem>
+                  <SelectItem v-for="board in boards" :key="board.id" :value="String(board.id)" :title="board.name">{{ board.name }}</SelectItem>
+                  <p v-if="boardsLoading" role="status">正在加载画布…</p>
+                </SelectContent>
+              </Select>
+              <ChatSkillPicker v-model="selectedSkillId" v-model:open="skillsOpen" show-label show-icon :skills="skills"
+                :loading="skillsLoading" :error="skillsError" @refresh="loadSkills" />
+            </template>
+            <button type="button" class="tool-icon" title="引用素材" aria-label="引用素材" :disabled="uploading && !assets.length" @mousedown.prevent
+              @click="assets.length ? input?.openPicker() : pickerOpen = true"><AtSign :size="16" /></button>
           </div>
           <div class="composer-actions">
             <button type="button" class="mode-button" @click="mode = mode === 'canvas' ? 'generate' : 'canvas'">{{ mode === 'canvas' ? '自动模式' : '生成模式' }}<span aria-hidden="true">⌄</span></button>
-            <button class="composer-submit" :disabled="!prompt.trim()" :title="mode === 'canvas' ? '带入画布' : '带入图片生成'"><ArrowUp :size="18" /></button>
+            <button class="composer-submit" :disabled="!prompt.trim() || uploading" :title="mode === 'canvas' ? '带入画布' : hasVideo ? '带入视频生成' : '带入图片生成'"><ArrowUp :size="18" /></button>
           </div>
         </div>
       </form>
+      <CanvasActionDialog ref="canvasDialog" :create-canvas="createFromPrompt" />
+      <AssetPicker v-model:visible="pickerOpen" :max-select="10 - assets.length" allow-video @select="addAssets" />
     </section>
 
     <section class="studios" aria-label="创作工具">
@@ -444,30 +574,39 @@ button.tile:hover { box-shadow: none; }
   align-items: stretch;
 }
 .composer:focus-within, .filters label:focus-within { border-color: var(--color-border-strong); }
-.composer textarea {
-  width: 100%;
-  min-height: 78px;
-  flex: 1;
+.composer :deep(.mention-textarea) { background: transparent; }
+.composer :deep(.el-textarea__inner) {
+  padding: 0;
+  min-height: 78px !important;
   resize: none;
-  color: var(--color-text);
+  background: transparent !important;
+  border: 0 !important;
+  font-size: 14px;
   line-height: 1.55;
 }
-.composer textarea::placeholder { color: var(--color-faint); }
-.composer-footer, .composer-tools, .composer-actions, .composer-tools span, .composer-tools button, .mode-button {
-  display: flex;
-  align-items: center;
+.composer :deep(.reference-picker) {
+  background: var(--color-gray-light);
+  --color-accent: var(--color-gray-pale);
+  max-width: min(320px, calc(100vw - 24px));
+  overflow-wrap: anywhere;
 }
-.composer-footer { justify-content: space-between; gap: 16px; }
-.composer-tools { gap: 18px; color: var(--color-muted); }
-.composer-tools span { gap: 5px; font-size: 12px; white-space: nowrap; }
-.composer-tools button {
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  color: var(--color-text-soft);
-}
-.composer-tools button:hover, .mode-button:hover { background: var(--color-selected); }
+.composer :deep(.reference-picker button:is(.active, :hover)) { background: var(--color-gray-pale); }
+.attachments { display: flex; align-items: center; gap: 8px; overflow-x: auto; font-size: 12px; color: var(--color-muted); }
+.attachment { position: relative; flex: none; }
+.attachment img, .attachment video { display: block; width: 64px; height: 64px; object-fit: cover; border-radius: var(--radius-sm); }
+.attachment small, .attachment button { position: absolute; background: var(--color-gray-deep); color: var(--color-text); }
+.attachment small { bottom: 2px; left: 2px; padding: 1px 4px; border-radius: 4px; }
+.attachment button { top: 2px; right: 2px; border-radius: 50%; padding: 3px; }
+.composer-footer, .composer-tools, .composer-actions, .mode-button { display: flex; align-items: center; }
+.composer-footer { justify-content: space-between; gap: 12px; }
+.composer-tools { min-width: 0; gap: 10px; color: var(--color-muted); }
+.composer-tools .board-select { min-width: 0; max-width: 200px; padding: 0 6px; gap: 5px; color: inherit; font-size: 12px; box-shadow: none; }
+.board-select :deep([data-slot="select-value"]) { display: block; overflow: hidden; text-overflow: ellipsis; }
+.composer-tools :deep(.skill-trigger) { gap: 5px; font-size: 12px; padding: 0 6px; }
+.composer-tools :deep(.skill-trigger:hover), .composer-tools :deep(.skill-trigger[aria-expanded="true"]) { background: var(--color-gray-light); color: var(--color-text); }
+.tool-icon { justify-content: center; flex: none; width: 28px; height: 28px; border-radius: 50%; }
+.tool-icon:disabled { opacity: .5; cursor: not-allowed; }
+.tool-icon:hover:not(:disabled), .board-select:hover, .mode-button:hover, .attachment button:hover { background: var(--color-gray-light); color: var(--color-text); }
 .composer-actions { gap: 10px; }
 .mode-button {
   gap: 5px;
@@ -608,8 +747,12 @@ h2 { margin: 20px 0 18px 15px; }
   .recent:hover strong, .recent:focus-visible strong { transform: translateY(-15px); }
   .tile strong { left: 8px; bottom: 5px; font-size: 12px; }
   .composer { padding: 14px 12px 10px; font-size: 13px; border-radius: 14px; }
-  .composer-tools { gap: 10px; }
-  .composer-tools span { font-size: 11px; }
+  .composer-tools { gap: 2px; }
+  .composer-footer { gap: 4px; }
+  .composer-tools .board-select { max-width: 96px; }
+  .composer-tools :deep(.skill-trigger) { padding-inline: 3px; }
+  .composer-tools .board-select :deep(svg:first-child) { display: none; }
+  .composer .mode-button { display: none; }
   .feature { min-height: 140px; }
   #inspiration { margin-top: 24px; }
   .filters label { width: 100%; }

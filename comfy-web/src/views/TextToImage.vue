@@ -690,9 +690,14 @@ function handleProjectManagerClose() {
 }
 
 onActivated(() => {
-  const { studioTab, studioPrompt } = window.history.state
+  const { studioTab, studioPrompt, studioAssets } = window.history.state
   if (studioTab === 'txt2img' || studioTab === 'img2img') activeTab.value = studioTab
   if (studioPrompt) form.value.positive_prompt = studioPrompt
+  if (studioTab === 'img2img' && studioAssets?.length) {
+    for (const image of inputImages.value) if (image.preview.startsWith('blob:')) URL.revokeObjectURL(image.preview)
+    inputImages.value = []
+    handleAssetSelect(studioAssets)
+  }
 })
 
 // ── 初始化 ────────────────────────────────────────────────

@@ -6,6 +6,7 @@ const props = withDefaults(defineProps<{
   modelValue: string
   rows?: number
   placeholder?: string
+  ariaLabel?: string
   disabled?: boolean
 }>(), {
   rows: 4,
@@ -101,6 +102,7 @@ defineExpose({ textarea })
       ref="inputRef"
       class="mention-textarea-input"
       type="textarea"
+      :aria-label="ariaLabel"
       :rows="rows"
       :model-value="modelValue"
       :placeholder="placeholder"

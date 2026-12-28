@@ -43,3 +43,17 @@
 .ai-elements [data-slot="select-item"]:focus,
 .ai-elements [data-slot="button"][data-variant="ghost"]:hover,
 .ai-elements [data-slot="button"][data-variant="outline"]:hover { background: var(--color-surface-soft); color: var(--color-text); }
+
+.ai-elements.composer-menu {
+  min-width: 192px;
+  max-width: min(320px, calc(100vw - 24px));
+  background: var(--color-gray-light);
+  overflow-wrap: anywhere;
+}
+.composer-menu :is([role="option"], [role^="menuitem"]) {
+  min-height: 40px;
+  border-radius: var(--radius-sm);
+}
+.composer-menu :is([role="option"], [role^="menuitem"]) + :is([role="option"], [role^="menuitem"]) { margin-top: 2px; }
+.composer-menu [data-slot="dropdown-menu-item"] { padding-inline: 12px; }
+.ai-elements.composer-menu :is([data-highlighted], [aria-checked="true"], [aria-selected="true"]) { background: var(--color-gray-pale); }
