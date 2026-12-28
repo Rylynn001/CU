@@ -6,9 +6,17 @@
 
 本地参考目录：`Toonflow-app-master/packages/nodeScaffold/src/connection.ts`、`nodeSkeleton.vue` 及 `apps/web/src/pages/workspace/panels/canvas/index.vue`。
 
+登录页的丝带效果改编自 Inspira UI 的 RibbonBackground，使用项目已有的着色器渲染组件。
+
+来源：https://inspira-ui.com/r/ribbon-background.json
+
+以上两项均采用以下许可。
+
 MIT License
 
 Copyright (c) 2026 HBAI-Ltd
+
+Copyright (c) 2024-2026 rahulv.dev
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

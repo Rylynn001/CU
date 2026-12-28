@@ -36,6 +36,8 @@ function panelWithStream(sendWorkflowMessageStream, overrides = {}) {
   const { descriptor } = parse(readFileSync(new URL('../src/components/AiChatPanel.vue', import.meta.url), 'utf8'))
   const noop = () => {}
   return loadScript(descriptor.scriptSetup.content, {
+    ...loadScript(readFileSync(new URL('../src/composables/useChatSkills.ts', import.meta.url), 'utf8'), { ref, ElMessage: { info: noop }, ...overrides }, ['useChatSkills']),
+    ...loadScript(readFileSync(new URL('../src/services/chatDraft.ts', import.meta.url), 'utf8'), {}, ['chatReferences', 'toChatAsset', 'remapMentions']),
     ...aspectRatios, ref, computed, defineProps: () => ({ canvasId: 1, prepareCanvas: async () => {} }), defineEmits: () => noop,
     watch: noop, onMounted: noop, onUnmounted: noop, defineExpose: noop,
     nextTick: async callback => callback?.(),

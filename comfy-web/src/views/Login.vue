@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { ElInput, ElMessage } from 'element-plus'
 import { User, Lock } from '@element-plus/icons-vue'
 import { Sparkle } from '@lucide/vue'
+import RibbonBackground from '../components/RibbonBackground.vue'
 
 const router = useRouter()
 
@@ -61,6 +62,7 @@ function handleKeydown(e: KeyboardEvent) {
 
 <template>
   <div class="login-page studio-backdrop">
+    <RibbonBackground />
     <div class="login-card">
       <div class="brand"><Sparkle :size="23" fill="currentColor" />若晴AI</div>
       <h1>登录若晴创作空间</h1>
@@ -111,7 +113,7 @@ function handleKeydown(e: KeyboardEvent) {
 .login-card {
   width: min(100%, 400px);
   padding: 36px 30px;
-  background: var(--color-surface-base);
+  background: rgba(var(--color-surface-rgb), 0.8);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
 }

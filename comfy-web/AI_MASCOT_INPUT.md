@@ -16,7 +16,7 @@
 
 - Vue 3 + TypeScript + Composition API
 - Tailwind CSS（样式）
-- @vueuse/motion（动画）
+- CSS 动画与过渡
 
 ## 文件结构
 

@@ -84,9 +84,16 @@ const skillsLoading = ref(false)
 const skillsError = ref('')
 const promptExpanded = ref(false)
 const parameterPopoverOpen = ref(false)
+const parameterPopover = ref<InstanceType<typeof ElPopover>>()
 const optimizationSkillId = computed(() => selectedSkillId.value || (isVideo.value ? 'seedance-prompt' : 'gpt-image-2-style-library'))
 const canOptimizePrompt = computed(() => !busy.value &&
   (!!props.data.prompt.trim() || optimizationSkillId.value === 'image-prompt-reverse'))
+const canSubmitPrompt = computed(() => selectedSkillId.value ? canOptimizePrompt.value : !busy.value && !!props.data.model)
+function submitPrompt() {
+  if (!canSubmitPrompt.value) return
+  if (selectedSkillId.value) return optimizePrompt()
+  return actions.run(props.id)
+}
 async function loadSkills() {
   if (skillsLoading.value) return
   skillsLoading.value = true
@@ -149,18 +156,59 @@ function pauseVideoPreview(event: MouseEvent) {
   if (video.readyState > 0) video.currentTime = 0
 }
 
-async function refreshBounds() { await nextTick(); updateNodeInternals([props.id]) }
-watch(media, refreshBounds)
+const measuredMedia = ref<{ id: number; ratio: number }>()
+function measureMedia(asset: CanvasAsset, event: Event) {
+  if (!generating.value || asset.id !== displayedMedia.value[0]?.id) return
+  const element = event.currentTarget as HTMLImageElement | HTMLVideoElement
+  const width = 'videoWidth' in element ? element.videoWidth : element.naturalWidth
+  const height = 'videoHeight' in element ? element.videoHeight : element.naturalHeight
+  if (width && height) measuredMedia.value = { id: asset.id, ratio: width / height }
+}
+
+const nodeRatio = computed(() => {
+  if (!generating.value) return
+  if (aspectRatio.value === 'auto') {
+    const media = measuredMedia.value
+    return media && media.id === displayedMedia.value[0]?.id ? media.ratio : undefined
+  }
+  const option = aspectRatios.value.find(item => item.value === aspectRatio.value)
+  return option && option.width / option.height
+})
+const nodeSize = computed(() => {
+  const width = props.data.width ?? (isVideo.value ? 576 : 324)
+  const ratio = nodeRatio.value
+  if (!ratio) return { width, height: props.data.height ?? 324 }
+  // 竖屏预览限制长边，避免把下方的操作面板推得过远。
+  const height = Math.min(width / ratio, props.data.width ? 1200 : 432)
+  return { width: height * ratio, height }
+})
+watch(nodeSize, async () => {
+  await nextTick()
+  updateNodeInternals([props.id])
+  if (parameterPopoverOpen.value) void parameterPopover.value?.popperRef?.popperInstanceRef?.update()
+})
 
 const nodeArticle = ref<HTMLElement>()
 const nodeStyle = computed(() => ({
-  '--node-width': `${props.data.width ?? (isVideo.value ? 576 : 324)}px`,
-  height: `${props.data.height ?? 324}px`,
+  '--node-width': `${nodeSize.value.width}px`,
+  height: `${nodeSize.value.height}px`,
   '--canvas-zoom': viewport.value.zoom,
   '--inverse-zoom': 1 / viewport.value.zoom,
 }))
 const composerCollapsed = ref(false)
 let stopResize: (() => void) | undefined
+function resizeNode(width: number, height: number, dx: number, dy: number) {
+  const ratio = nodeRatio.value
+  if (ratio) {
+    // 将拖动量投影到节点对角线，横向和纵向拖动都能等比缩放。
+    const delta = (dx * ratio + dy) * ratio / (ratio * ratio + 1)
+    props.data.width = Math.min(1200, 1200 * ratio, Math.max(240, width + delta))
+    props.data.height = props.data.width / ratio
+  } else {
+    props.data.width = Math.round(Math.max(260, Math.min(1200, width + dx)))
+    props.data.height = Math.round(Math.max(180, Math.min(1200, height + dy)))
+  }
+}
 function startResize(event: PointerEvent) {
   if (event.button !== 0) return
   const element = nodeArticle.value
@@ -170,9 +218,7 @@ function startResize(event: PointerEvent) {
   const x = event.clientX
   const y = event.clientY
   const move = (pointer: PointerEvent) => {
-    props.data.width = Math.round(Math.max(260, Math.min(1200, (bounds.width + pointer.clientX - x) / zoom)))
-    props.data.height = Math.round(Math.max(180, Math.min(1200, (bounds.height + pointer.clientY - y) / zoom)))
-    void refreshBounds()
+    resizeNode(bounds.width / zoom, bounds.height / zoom, (pointer.clientX - x) / zoom, (pointer.clientY - y) / zoom)
   }
   stopResize = () => {
     window.removeEventListener('pointermove', move)
@@ -189,11 +235,7 @@ function resizeWithKeyboard(event: KeyboardEvent) {
   event.preventDefault()
   const dx = event.key === 'ArrowLeft' ? -10 : event.key === 'ArrowRight' ? 10 : 0
   const dy = event.key === 'ArrowUp' ? -10 : event.key === 'ArrowDown' ? 10 : 0
-  const el = nodeArticle.value
-  if (!el) return
-  props.data.width = Math.round(Math.max(260, Math.min(1200, (props.data.width ?? el.offsetWidth) + dx)))
-  props.data.height = Math.round(Math.max(180, Math.min(1200, (props.data.height ?? el.offsetHeight) + dy)))
-  void refreshBounds()
+  resizeNode(nodeSize.value.width, nodeSize.value.height, dx, dy)
 }
 onBeforeUnmount(() => stopResize?.())
 
@@ -297,7 +339,7 @@ function resetHandle(event: PointerEvent) {
       </ElButton>
       <CanvasFavorite v-if="favoriteAsset?.url" :asset-id="favoriteAsset.id" />
     </header>
-    <ElCard class="node-card" shadow="never" :body-style="{ padding: '8px' }">
+    <ElCard class="node-card" :class="{ 'media-card': !isText && !isDirector }" shadow="never" :body-style="{ padding: '8px' }">
       <div v-if="isDirector" class="node-empty">
         <Box :size="28" aria-hidden="true" />
         <ElButton class="nodrag" @click.stop="actions.openDirector(id)">打开导演台</ElButton>
@@ -313,13 +355,13 @@ function resetHandle(event: PointerEvent) {
         <div v-if="displayedMedia.length" class="node-media nopan">
           <div v-for="asset in displayedMedia" :key="asset.id" class="media-item">
             <div v-if="asset.url && asset.type === 'video'" class="node-video" @mouseenter="playVideoPreview" @mouseleave="pauseVideoPreview" @dblclick="openMediaPreview($event, asset)">
-              <video :src="asset.url" muted playsinline preload="metadata" @loadedmetadata="refreshBounds" />
+              <video :src="asset.url" muted playsinline preload="metadata" @loadedmetadata="measureMedia(asset, $event)" />
               <button v-if="!busy" type="button" class="node-video-play nodrag nopan" title="播放视频" aria-label="播放视频" @pointerdown.stop @mousedown.stop @click.stop="previewMedia(asset)">
               <Play :size="16" fill="currentColor" aria-hidden="true" />
               </button>
             </div>
             <img v-else-if="asset.url" :src="asset.url" alt="节点图片" draggable="false"
-              @load="refreshBounds" @dblclick="openMediaPreview($event, asset)" />
+              @load="measureMedia(asset, $event)" @dblclick="openMediaPreview($event, asset)" />
             <div v-else class="media-missing">资产 {{ asset.id }} 暂不可用</div>
             <ElButton v-if="previewImages.length > 1" class="image-count nodrag nopan" size="small"
               title="查看全部图片" aria-label="查看全部图片" @pointerdown.stop @mousedown.stop @dblclick.stop @click.stop="previewMedia(asset)">
@@ -370,7 +412,8 @@ function resetHandle(event: PointerEvent) {
         <span class="handle-affordance"><Plus class="handle-icon" :size="12" :stroke-width="1.5" aria-hidden="true" /></span>
       </Handle>
     </template>
-    <section v-if="generating && isSingleSelected" class="node-composer nodrag nopan nowheel" @keydown.stop @dblclick.stop>
+    <section v-if="generating && isSingleSelected" class="node-composer nodrag nopan nowheel"
+      :style="{ '--node-x': `${position.x * viewport.zoom + viewport.x}px` }" @keydown.stop @dblclick.stop>
       <div class="composer-options">
         <div class="composer-skill"><span class="composer-option-icon"><WandSparkles :size="22" /></span><ChatSkillPicker v-model="selectedSkillId" show-label :skills="skills" :loading="skillsLoading" :error="skillsError" :disabled="busy" @refresh="loadSkills" /></div>
         <button type="button" class="composer-option" :disabled="!canOptimizePrompt" :title="selectedSkillId ? '使用所选技能优化提示词' : isVideo ? '使用视频提示词技能优化' : '使用图片提示词技能优化'" @click="optimizePrompt"><span class="composer-option-icon"><component :is="isVideo ? Video : Image" :size="22" /></span><span>优化提示词</span></button>
@@ -404,7 +447,7 @@ function resetHandle(event: PointerEvent) {
         <ElSelect class="composer-model" popper-class="canvas-parameter-popover" :model-value="data.model" :disabled="busy" placeholder="选择模型" aria-label="生成模型" @update:model-value="setModel">
           <ElOption v-for="model in models" :key="model.id" :label="model.description || model.name" :value="String(model.id)" />
         </ElSelect>
-        <ElPopover v-model:visible="parameterPopoverOpen" trigger="click" placement="bottom-end" :width="340" :teleported="true" :disabled="busy" popper-class="canvas-parameter-popover">
+        <ElPopover ref="parameterPopover" v-model:visible="parameterPopoverOpen" trigger="click" placement="bottom-end" :width="340" :teleported="true" :disabled="busy" popper-class="canvas-parameter-popover">
           <template #reference>
             <button type="button" class="parameter-summary" aria-label="选择生成参数" :disabled="busy">
               <span>{{ parameterSummary || '参数' }}</span><ChevronDown :size="14" aria-hidden="true" />
@@ -444,8 +487,10 @@ function resetHandle(event: PointerEvent) {
           </div>
         </ElPopover>
         <div class="composer-spacer" />
-        <ElButton class="generate-button" :loading="busy" :disabled="!data.model" :aria-label="busy ? '正在生成' : isVideo ? '生成视频' : '生成图片'" @click="actions.run(id)">
-          <ArrowUp v-if="!busy" :size="17" aria-hidden="true" />
+        <ElButton class="generate-button" :loading="busy" :disabled="!canSubmitPrompt" :aria-label="busy ? '正在生成' : selectedSkillId ? '发送给助手' : isVideo ? '生成视频' : '生成图片'" @click="submitPrompt">
+          <template v-if="!busy" #default>
+            <ArrowUp :size="17" aria-hidden="true" />
+          </template>
         </ElButton>
       </div>
       </div>
@@ -542,29 +587,28 @@ function resetHandle(event: PointerEvent) {
   line-height: inherit;
 }
 .node-card {
+  position: relative;
   transition: transform 180ms ease-out, border-color 160ms ease;
   border: 0;
   --el-card-bg-color: transparent;
   height: 100%;
   border-radius: calc(5px * var(--inverse-zoom));
   background: var(--color-gray-deep);
-  overflow: hidden;
+  overflow: visible;
 }
-.node-card :deep(.el-card__body) { height: 100%; padding: 0 !important; }
+.node-card.media-card { background: var(--canvas-media-background); }
+.node-card :deep(.el-card__body) { height: 100%; padding: 0 !important; overflow: hidden; border-radius: inherit; }
 .node-card:has(.node-error) :deep(.el-card__body) { display: flex; flex-direction: column; }
 .node-card:has(.node-error) :is(.node-preview, .node-empty) { min-height: 0; flex: 1; }
 .node-card::after { content: ''; position: absolute; inset: calc(-4px * var(--inverse-zoom)); border: calc(1px * var(--inverse-zoom)) solid #444; border-radius: calc(8px * var(--inverse-zoom)); opacity: 0; pointer-events: none; transition: opacity 160ms ease, border-color 160ms ease; }
 .canvas-node:hover .node-card::after { opacity: .7; }
-.canvas-node.selected .node-card::after { opacity: 1; border-color: #a6a6ac; box-shadow: 0 0 0 2px #ffffff0c; }
+.canvas-node.selected .node-card::after,
+.canvas-node:has(.node-handle.connecting.valid) .node-card::after { opacity: 1; border-color: #a6a6ac; box-shadow: 0 0 0 2px #ffffff0c; }
 .canvas-node:focus-within .node-card::after { opacity: 1; }
 .text-node .node-card :deep(.el-textarea), .text-node .node-card :deep(.el-textarea__inner) { height: 100%; }
 .node-card :deep(.el-textarea__inner) { padding: 10px; line-height: 1.7; resize: none; box-shadow: none; border-radius: 10px; }
 
 /* 仅在拖线命中可连接端口时倾斜卡片，端口和标题保持原位。 */
-.canvas-node:has(.node-handle.connecting.valid) .node-card::after {
-  opacity: 1;
-  border-color: #a6a6ac;
-}
 .canvas-node:has(.node-handle.connecting.valid) .handle-affordance { opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {
   .canvas-node:has(.node-handle.connecting.valid) .node-card {
@@ -861,7 +905,10 @@ function resetHandle(event: PointerEvent) {
 .generate-button:active:not(:disabled) { transform: scale(.97); }
 .generate-button:disabled { opacity: .5; }
 @media (max-width: 620px) {
-  .node-composer { width: 92vw; }
+  .node-composer {
+    width: 92vw;
+    left: clamp(calc((46vw - var(--node-x)) * var(--inverse-zoom)), 50%, calc((54vw - var(--node-x)) * var(--inverse-zoom)));
+  }
   .composer-body { padding: 10px 12px; }
   .composer-toolbar { flex-wrap: wrap; }
   .composer-model { flex: 1 1 132px; }

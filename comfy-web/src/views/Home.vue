@@ -450,6 +450,19 @@ function formatCanvasTime(updatedAt: number) {
   min-height: 100vh;
   padding: 20px clamp(20px, 2.1vw, 40px) 48px;
   font-size: 14px;
+  background: var(--color-bg) radial-gradient(ellipse 50% 100% at top, var(--color-home-glow), transparent) center top / min(1200px, 100%) 165px no-repeat;
+}
+.home::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  width: min(920px, 100%);
+  margin-inline: auto;
+  height: 230px;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(circle, var(--color-surface-soft) 1px, transparent 2px) center top / 21px 21px;
+  mask-image: radial-gradient(ellipse 50% 160px at 50% 70px, black 35%, transparent);
 }
 a, button { text-decoration: none; color: inherit; cursor: pointer; }
 button, input { border: 0; background: none; }
@@ -655,6 +668,8 @@ button.tile:hover { box-shadow: none; }
 .tool video { width: 48%; height: 100%; object-fit: cover; border-radius: 12px; }
 .tool span { display: block; font-size: 12px; margin-top: 6px; color: var(--color-muted); transition: color .2s; }
 .tool:hover span { color: var(--color-text); }
+/* 让菜单对 body 的滚动锁定作用于视口，避免重复预留滚动条宽度。 */
+:global(html:has(#inspiration)) { overflow-x: visible; }
 /* 避免 body 的横向裁剪让筛选栏脱离视口滚动。 */
 :global(body:has(#inspiration)) { overflow-x: clip; }
 #inspiration { margin-top: 40px; min-height: calc(100vh - 64px); }

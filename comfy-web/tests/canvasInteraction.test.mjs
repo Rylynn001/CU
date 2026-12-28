@@ -6,7 +6,7 @@ import ts from 'typescript'
 import { computed, markRaw, reactive, ref } from 'vue'
 import { DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, canvasAssetNodes, canvasReferences, collectInputs, makeNode, nodeKinds, seedanceTask, seedanceVersion, validConnection } from '../src/services/canvasGraph.ts'
 import { cacheAssetFavoriteTags } from '../src/composables/useAssetFavorites.ts'
-import { generationParameterFields, normalizeAspectRatioParameters } from '../src/constants/aspectRatios.ts'
+import { IMAGE_ASPECT_RATIOS, VIDEO_ASPECT_RATIOS, generationParameterFields, normalizeAspectRatioParameters } from '../src/constants/aspectRatios.ts'
 
 // 直接执行组件的脚本，隔离接口和挂载副作用，避免把处理逻辑复制到测试里。
 function loadSetup(path, bindings, names) {
@@ -33,6 +33,7 @@ function canvasSetup(extra = {}) {
     computed, markRaw, reactive, ref, makeNode, nodeKinds, validConnection, window, ElMessage, normalizeAspectRatioParameters,
     DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, collectInputs, canvasAssetNodes, canvasReferences, seedanceTask, seedanceVersion, cacheAssetFavoriteTags,
     useVueFlow: () => flow, CanvasNodeComponent: {}, CanvasGroupNode: {}, canvasActionsKey: Symbol(),
+    useMediaQuery: () => ref(false),
     useRouter: () => ({}),
     getCurrentUserId: () => undefined, generationParameterFields,
     subscribeCanvasTasks: () => () => {},
@@ -489,6 +490,70 @@ test('图片和视频节点未选技能时按节点类型优化，手选技能�
     assert.equal(state.canOptimizePrompt.value, true)
     await state.optimizePrompt()
     assert.deepEqual(requests.at(-1), ['target', 'image-prompt-reverse'])
+  }
+})
+
+test('图片和视频节点选中技能时只发给助手，未选技能时直接生成', async () => {
+  for (const type of ['remote-imageGenerationNode', 'remote-videoGenerationNode']) {
+    const props = reactive({ id: 'target', type, data: makeNode(type, { x: 0, y: 0 }).data })
+    Object.assign(props.data, { prompt: '日出', model: '1' })
+    const requests = []
+    const { selectedSkillId, submitPrompt, canSubmitPrompt } = loadSetup('../src/components/CanvasNode.vue', {
+      computed, ref, defineProps: () => props, canvasActionsKey: Symbol(),
+      inject: () => ({
+        isSubmitting: () => false,
+        run: id => requests.push(['生成', id]),
+        optimizePrompt: async (id, skill) => { requests.push(['助手', id, skill]); return true },
+      }),
+      useVueFlow: () => ({}), watch: () => {}, onBeforeUnmount: () => {},
+    }, ['selectedSkillId', 'submitPrompt', 'canSubmitPrompt'])
+    selectedSkillId.value = 'seedance-prompt'
+    await submitPrompt()
+    assert.deepEqual(requests, [['助手', 'target', 'seedance-prompt']])
+    assert.equal(selectedSkillId.value, '')
+    await submitPrompt()
+    assert.deepEqual(requests.at(-1), ['生成', 'target'])
+
+    props.data.model = ''
+    assert.equal(canSubmitPrompt.value, false)
+    selectedSkillId.value = 'image-prompt-reverse'
+    props.data.prompt = ''
+    assert.equal(canSubmitPrompt.value, true)
+    await submitPrompt()
+    assert.deepEqual(requests.at(-1), ['助手', 'target', 'image-prompt-reverse'])
+  }
+})
+
+test('生成节点立即应用所选比例，自动模式跟随当前图片或视频的真实宽高', () => {
+  for (const kind of ['image', 'video']) {
+    const node = reactive(makeNode(`remote-${kind}GenerationNode`, { x: 0, y: 0 }))
+    const assets = ref({ 1: { id: 1, type: kind, url: '/1' }, 2: { id: 2, type: kind, url: '/2' } })
+    const { nodeSize, setParameter, measureMedia, resizeNode } = loadSetup('../src/components/CanvasNode.vue', {
+      computed, ref, defineProps: () => node, canvasActionsKey: Symbol(), IMAGE_ASPECT_RATIOS, VIDEO_ASPECT_RATIOS,
+      inject: () => ({ assets, videoModels: ref([]) }), seedanceVersion,
+      useVueFlow: () => ({}), watch: () => {}, onBeforeUnmount: () => {},
+    }, ['nodeSize', 'setParameter', 'measureMedia', 'resizeNode'])
+    const ratio = () => nodeSize.value.width / nodeSize.value.height
+    const load = (id, width, height) => measureMedia(assets.value[id], {
+      currentTarget: kind === 'image' ? { naturalWidth: width, naturalHeight: height } : { videoWidth: width, videoHeight: height },
+    })
+    setParameter('aspect_ratio', '9:16')
+    assert.equal(ratio(), 9 / 16)
+    setParameter('aspect_ratio', '16:9')
+    assert.equal(ratio(), 16 / 9)
+    node.data.outputs[kind] = { dataType: kind.toUpperCase(), value: { assetIds: [1] } }
+    load(1, 512, 512)
+    assert.equal(ratio(), 16 / 9)
+    setParameter('aspect_ratio', 'auto')
+    assert.equal(ratio(), 1)
+    node.data.outputs[kind].value.assetIds = kind === 'image' ? [1, 2] : [2]
+    node.data.activeImageId = 2
+    load(2, 1024, 768)
+    load(1, 512, 512)
+    assert.equal(ratio(), 4 / 3)
+    resizeNode(nodeSize.value.width, nodeSize.value.height, 0, 30)
+    assert.equal(ratio(), 4 / 3)
+    assert.equal(node.data.parameters.aspect_ratio, 'auto')
   }
 })
 

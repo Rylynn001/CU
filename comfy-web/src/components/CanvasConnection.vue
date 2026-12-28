@@ -24,7 +24,7 @@ const active = computed(() => props.selected || props.sourceNode?.selected || pr
 </template>
 
 <style scoped>
-:global(.vue-flow__edge-path.canvas-connection) { stroke: #5a5a5a; stroke-width: 1; vector-effect: non-scaling-stroke; transition: stroke 180ms ease; }
+:global(.vue-flow__edge-path.canvas-connection) { stroke: #808080; stroke-width: 1; vector-effect: non-scaling-stroke; transition: stroke 180ms ease; }
 :global(.vue-flow__edge-path.canvas-connection.active) { stroke: #009ed0; }
 .connection-light { pointer-events: none; fill: none; animation: connection-flow 2.4s linear infinite; }
 .connection-light path { vector-effect: non-scaling-stroke; }

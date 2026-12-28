@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap');
-
 @import 'tailwindcss';
 @import './ai-elements.css';
 @config '../../tailwind.config.js';
@@ -30,6 +28,8 @@
   --color-selected: var(--color-gray-light);
   --color-track: var(--color-gray-pale);
   --color-highlight: linear-gradient(105deg, #fff8f1, #ffe9d7 26%, #c1f3ff 72%, #f7fcff);
+  --color-home-glow: rgba(50, 149, 237, 0.16);
+  --canvas-media-background: linear-gradient(to bottom right, #222, #141414);
   --color-surface-base: rgb(var(--color-surface-rgb));
   --color-nav: rgb(var(--color-nav-rgb));
   --color-text-soft-rgb: 235, 235, 235;
