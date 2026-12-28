@@ -38,11 +38,29 @@ function canvasSetup(extra = {}) {
     subscribeCanvasTasks: () => () => {},
     watch: noop, provide: noop, onMounted: noop, onBeforeUnmount: noop, onBeforeRouteLeave: noop,
     ...extra,
-  }, ['connectionPaths', 'connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'addNode', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'normalizeNode', 'syncModelParameters', 'run', 'assets', 'activeId', 'submitting', 'groupSelection', 'ungroupSelection', 'persistedNode', 'canUngroup', 'undo', 'redo', 'homeMode', 'paste', 'restoreNode', 'openPreview', 'stepPreview', 'closePreview', 'editingImage', 'saveEditedImage', 'previewAsset', 'previewItems', 'imageModels', 'videoModels', 'chatPanel', 'optimizePrompt'])
+  }, ['openBoardTab', 'connectionPaths', 'connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'addNode', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'normalizeNode', 'syncModelParameters', 'run', 'assets', 'activeId', 'submitting', 'groupSelection', 'ungroupSelection', 'persistedNode', 'canUngroup', 'undo', 'redo', 'homeMode', 'paste', 'restoreNode', 'openPreview', 'stepPreview', 'closePreview', 'editingImage', 'saveEditedImage', 'previewAsset', 'previewItems', 'imageModels', 'videoModels', 'chatPanel', 'optimizePrompt'])
   setup.ready.value = true
   setup.nodes.value.push(makeNode('remote-imageGenerationNode', { x: 0, y: 0 }))
   return { ...setup, flow, window }
 }
+
+test('打开其他画布和新建画布使用独立标签页，保留当前画布和编辑内容', () => {
+  const canvas = canvasSetup({
+    useRouter: () => ({ resolve: ({ path, query }) => ({ href: `#${path}?${new URLSearchParams(query)}` }) }),
+  })
+  const opened = []
+  canvas.window.open = (...args) => opened.push(args)
+  canvas.activeId.value = 1
+  canvas.nodes.value[0].data.prompt = '未保存的内容'
+  canvas.openBoardTab(2)
+  canvas.openBoardTab()
+  assert.deepEqual(opened, [
+    ['#/canvas?id=2', '_blank', 'noopener'],
+    ['#/canvas?create=1', '_blank', 'noopener'],
+  ])
+  assert.equal(canvas.activeId.value, 1)
+  assert.equal(canvas.nodes.value[0].data.prompt, '未保存的内容')
+})
 
 test('图片和视频的提交错误只显示在对应节点，重试时清除且不写入画布', async () => {
   let actions

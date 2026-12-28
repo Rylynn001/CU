@@ -11,6 +11,7 @@ import { ElMessage, ElInputNumber, ElSlider } from 'element-plus'
 import { Button } from '@/components/ui/button'
 import CanvasActionDialog from './CanvasActionDialog.vue'
 import CanvasActionMenu from './CanvasActionMenu.vue'
+import CanvasPreview from './CanvasPreview.vue'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
@@ -754,7 +755,8 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog
           </button>
           <div v-for="board in boards" :key="board.id" class="canvas-library-card">
             <button type="button" class="canvas-library-main" :disabled="isProcessing || loadingSession || homeLoading" @click="emit('open-canvas', board.id)">
-              <span class="canvas-library-preview"><PanelsTopLeft :size="19" /></span>
+              <CanvasPreview v-if="!homeLoading" :key="board.updated_at" class="canvas-library-preview" :canvas-id="board.id" />
+              <span v-else class="canvas-library-preview" />
               <span class="canvas-library-name" :title="board.name">{{ board.name }}</span>
               <span class="canvas-library-date">{{ formatTime(new Date(board.updated_at).toISOString()) }}修改</span>
             </button>
@@ -899,11 +901,25 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog
 .canvas-library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 24px 16px; }
 .canvas-library-card { position: relative; min-width: 0; }
 .canvas-library-main { display: flex; flex-direction: column; width: 100%; min-width: 0; padding: 0; border: 0; border-radius: var(--radius-sm); text-align: left; background: transparent; color: var(--color-text); cursor: pointer; }
-.canvas-library-preview { display: grid; width: 100%; aspect-ratio: 16 / 9; place-items: center; border-radius: var(--radius-sm); background: var(--color-gray-light); color: var(--color-faint); transition: background-color .2s; }
-.canvas-library-create .canvas-library-preview { background: var(--color-gray-medium); color: var(--color-muted); }
-.canvas-library-main:enabled:is(:hover, :focus-visible) .canvas-library-preview { background: var(--color-gray-pale); }
+.canvas-library-preview {
+  display: grid;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background-color: var(--color-gray-medium);
+  background-image: radial-gradient(circle, var(--color-border) 1px, transparent 1px);
+  background-size: 14px 14px;
+  background-position: center;
+  color: var(--color-muted);
+  transition: background-color .2s;
+}
+.canvas-library-create svg { width: 36px; height: 36px; padding: 7px; border-radius: var(--radius-md); background: var(--color-white); color: var(--color-black); }
+.canvas-library-main:enabled:is(:hover, :focus-visible) .canvas-library-preview { background-color: var(--color-gray-light); }
 .canvas-library-main:disabled { opacity: .5; cursor: not-allowed; }
-.canvas-library-card :deep(.canvas-menu-trigger) { position: absolute; top: 8px; right: 8px; }
+.canvas-library-card :deep(.canvas-menu-trigger) { position: absolute; top: 8px; right: 8px; background: var(--color-gray-deep); }
+.canvas-library-card :deep(.canvas-menu-trigger:is(:hover, :focus-visible, [aria-expanded="true"]):enabled) { background: var(--color-gray-pale); }
 @media (hover: hover) {
   .canvas-library-card:not(:hover, :focus-within) :deep(.canvas-menu-trigger[aria-expanded="false"]) { opacity: 0; }
 }

@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { refDebounced, useIntersectionObserver } from '@vueuse/core'
+import { refDebounced, useElementSize, useIntersectionObserver } from '@vueuse/core'
+import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { Activity, ArrowUp, AtSign, FolderClosed, Frame, Play, Plus, Search, SlidersHorizontal, Sparkle, WandSparkles } from '@lucide/vue'
+import CanvasPreview from '../components/CanvasPreview.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
+import { IMAGE_ASPECT_RATIOS } from '../constants/aspectRatios'
 import { getCurrentUserName } from '../utils/user'
 import { searchInspirations, type CanvasSummary, type Inspiration } from '../api/apiService'
 
@@ -56,6 +59,40 @@ const selected = ref<Inspiration>()
 const detailOpen = ref(false)
 let nextPage = 1
 let controller: AbortController
+
+const gallery = ref<HTMLElement>()
+const { width: galleryWidth } = useElementSize(gallery)
+const galleryGap = computed(() => galleryWidth.value < 600 ? 10 : 18)
+
+function ideaAspect(idea: Inspiration) {
+  if (idea.width && idea.height) return idea.width / idea.height
+  const [width, height] = idea.ratio?.split(':').map(Number) || []
+  return width && height ? width / height : undefined
+}
+
+const ideaColumns = computed(() => {
+  const count = Math.min(5, Math.max(2, Math.round(galleryWidth.value / 300)))
+  const gap = galleryGap.value
+  const width = (galleryWidth.value - gap * (count - 1)) / count
+  const columns = Array.from({ length: count }, () => ({ items: [] as Inspiration[], height: 0 }))
+  // 按原图比例预估列高，分页时只向最短列追加，已显示的作品保持原位。
+  for (const idea of ideas.value) {
+    const column = columns.reduce((a, b) => a.height <= b.height ? a : b)
+    column.items.push(idea)
+    const captionHeight = idea.author ? 68 : 46
+    column.height += width / (ideaAspect(idea) || 1) + captionHeight + gap
+  }
+  return columns
+})
+
+const detailRatio = computed(() => {
+  const idea = selected.value
+  if (!idea?.width || !idea.height) return idea?.ratio
+  // 部分作品的比例标签与原图不符，按实际宽高匹配常用比例，允许像素取整。
+  const aspect = idea.width / idea.height
+  return IMAGE_ASPECT_RATIOS.find(item => Math.abs(item.width / item.height / aspect - 1) < 0.01)?.label
+    || idea.ratio
+})
 
 watch([query, mediaType], (_, __, onCleanup) => {
   controller = new AbortController()
@@ -112,14 +149,25 @@ function pauseVideoPreview(event: MouseEvent) {
 }
 
 function openEditor(path: string, tab?: string) {
+  if (path === '/canvas') {
+    const canvasTab = window.open('', '_blank')
+    if (canvasTab) {
+      canvasTab.opener = null
+      canvasTab.sessionStorage.setItem('canvasPrompt', prompt.value.trim())
+      canvasTab.location.replace(router.resolve(path).href)
+      return
+    }
+  }
   router.push({ path, state: { studioPrompt: prompt.value.trim(), studioTab: tab || '' } })
 }
 
-function useIdea(text: string) {
-  detailOpen.value = false
-  prompt.value = text
-  input.value?.focus({ preventScroll: true })
-  input.value?.scrollIntoView({ block: 'center' })
+async function copyPrompt(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success('提示词已复制')
+  } catch {
+    ElMessage.error('复制失败，请选中提示词手动复制')
+  }
 }
 
 function formatCanvasTime(updatedAt: number) {
@@ -144,11 +192,12 @@ function formatCanvasTime(updatedAt: number) {
       <h1 id="home-title">{{ mode === 'canvas' ? '用画布，即刻创作' : '用文字，描绘灵感' }}</h1>
       <SegmentedControl v-model="mode" variant="prominent" :options="modes" label="创作模式" />
       <div v-if="mode === 'canvas'" class="launchers">
-        <RouterLink class="tile new" to="/canvas?create=1"><Plus :size="32" />新建画布</RouterLink>
-        <RouterLink v-for="board in recent.slice(0, 3)" :key="board.id" class="tile recent" :to="{ path: '/canvas', query: { id: board.id } }">
-          <Frame :size="19" /><strong :title="board.name">{{ board.name }}</strong><span class="tile-time">{{ formatCanvasTime(board.updated_at) }}</span>
+        <RouterLink class="tile new" to="/canvas?create=1" target="_blank" rel="noopener"><Plus :size="32" />新建画布</RouterLink>
+        <RouterLink v-for="board in recent.slice(0, 3)" :key="board.id" class="tile recent" :to="{ path: '/canvas', query: { id: board.id } }" target="_blank" rel="noopener">
+          <CanvasPreview :key="board.updated_at" class="recent-preview" :canvas-id="board.id" />
+          <strong :title="board.name">{{ board.name }}</strong><span class="tile-time">{{ formatCanvasTime(board.updated_at) }}</span>
         </RouterLink>
-        <RouterLink v-if="!recent.length" class="tile recent" to="/canvas">
+        <RouterLink v-if="!recent.length" class="tile recent" to="/canvas" target="_blank" rel="noopener">
           <Frame :size="21" /><strong>我的画布</strong>
         </RouterLink>
       </div>
@@ -188,6 +237,7 @@ function formatCanvasTime(updatedAt: number) {
       <div class="tools">
         <RouterLink
           v-for="tool in tools" :key="tool.path" :to="tool.path" class="tool"
+          :target="tool.path === '/canvas' ? '_blank' : undefined"
           @mouseenter="playVideoPreview" @mouseleave="pauseVideoPreview"
         >
           <video :src="'/assets/videos/' + tool.title + '.mp4'" muted playsinline preload="metadata" aria-hidden="true" />
@@ -203,21 +253,33 @@ function formatCanvasTime(updatedAt: number) {
         <label><Search :size="16" /><input v-model="search" type="search" placeholder="搜索灵感" aria-label="搜索灵感" /></label>
       </div>
       <h2>创作灵感</h2>
-      <div v-if="ideas.length" class="gallery">
-        <button
-          v-for="idea in ideas" :key="idea.id" type="button" aria-haspopup="dialog"
-          @mouseenter="previewId = idea.id" @mouseleave="previewId = ''" @click="showIdea(idea)"
-        >
-          <img :src="idea.thumbnailUrl || idea.imageUrl" loading="lazy" alt="" />
-          <template v-if="idea.mediaType === 'video'">
-            <video
-              v-if="previewId === idea.id" :src="idea.videoUrl" :poster="idea.thumbnailUrl || idea.imageUrl"
-              muted autoplay loop playsinline aria-hidden="true"
-            />
-            <Play v-else class="play-icon" :size="24" fill="currentColor" aria-label="视频" />
-          </template>
-          <span>{{ idea.title || idea.prompt }}</span>
-        </button>
+      <div v-if="ideas.length" ref="gallery" class="gallery" :style="{ gap: galleryGap + 'px' }">
+        <div v-for="(column, index) in ideaColumns" :key="index" class="idea-column">
+          <button
+            v-for="idea in column.items" :key="idea.id" type="button" aria-haspopup="dialog"
+            @mouseenter="previewId = idea.id" @mouseleave="previewId = ''" @click="showIdea(idea)"
+          >
+            <span class="idea-clip">
+              <span class="idea-media">
+                <img :src="idea.thumbnailUrl || idea.imageUrl" :style="{ aspectRatio: ideaAspect(idea) }" loading="lazy" alt="" />
+                <template v-if="idea.mediaType === 'video'">
+                  <video
+                    v-if="previewId === idea.id" :src="idea.videoUrl" :poster="idea.thumbnailUrl || idea.imageUrl"
+                    muted autoplay loop playsinline aria-hidden="true"
+                  />
+                  <Play v-else class="play-icon" :size="24" fill="currentColor" aria-label="视频" />
+                </template>
+              </span>
+            </span>
+            <span class="idea-caption">
+              <strong>{{ idea.title || idea.prompt }}</strong>
+              <small v-if="idea.author">
+                <b aria-hidden="true">{{ Array.from(idea.author.trim())[0] }}</b>
+                <span>{{ idea.author }}</span>
+              </small>
+            </span>
+          </button>
+        </div>
       </div>
       <p v-if="loading" role="status">正在加载灵感…</p>
       <p v-else-if="loadError" role="alert">{{ loadError }} <el-button text @click="loadIdeas">重试</el-button></p>
@@ -226,7 +288,7 @@ function formatCanvasTime(updatedAt: number) {
       <p v-else>已展示全部灵感</p>
 
       <el-dialog
-        v-model="detailOpen" title="灵感详情" width="min(1000px, 94vw)" align-center append-to-body
+        v-model="detailOpen" class="idea-dialog" title="灵感详情" width="min(1000px, 94vw)" align-center append-to-body
         destroy-on-close @closed="selected = undefined"
       >
         <div v-if="selected" class="idea-detail">
@@ -237,10 +299,15 @@ function formatCanvasTime(updatedAt: number) {
           <img v-else :src="selected.imageUrl || selected.thumbnailUrl" :alt="selected.title || '灵感图片'" />
           <div class="idea-copy">
             <strong v-if="selected.title">{{ selected.title }}</strong>
-            <small v-if="selected.author || selected.ratio">{{ [selected.author, selected.ratio].filter(Boolean).join(' · ') }}</small>
+            <small v-if="selected.author">{{ selected.author }}</small>
+            <div class="idea-meta">
+              <span>{{ selected.mediaType === 'video' ? '视频' : '图片' }}</span>
+              <span v-if="selected.width && selected.height">分辨率 {{ selected.width }} × {{ selected.height }}</span>
+              <span v-if="detailRatio">比例 {{ detailRatio }}</span>
+            </div>
             <strong>提示词</strong>
             <p>{{ selected.prompt }}</p>
-            <el-button :disabled="!selected.prompt" @click="useIdea(selected.prompt)">使用提示词</el-button>
+            <el-button :disabled="!selected.prompt" @click="copyPrompt(selected.prompt)">复制提示词</el-button>
           </div>
         </div>
       </el-dialog>
@@ -287,7 +354,7 @@ strong, h2 { font-weight: 600; }
 }
 .hero { display: flex; flex-direction: column; align-items: center; margin: 24px auto 48px; }
 h1 { margin-bottom: 20px; font-size: 30px; line-height: 42px; font-weight: 700; }
-.launchers, .gallery {
+.launchers {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
@@ -321,7 +388,14 @@ button.tile { box-shadow: inset 0 0 0 1px var(--color-surface-soft); }
 }
 .new svg { padding: 8px; background: var(--color-white); color: var(--color-bg); border-radius: 9px; }
 .recent > svg { color: var(--color-muted); }
-.tile video, .feature video, .gallery img, .gallery video {
+.recent-preview { display: grid; place-items: center; width: 100%; height: 100%; z-index: -2; color: var(--color-muted); }
+.recent-preview :deep(.status) { display: flex; align-items: center; margin-bottom: 36px; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .recent-preview :deep(.graph), .idea-media { transition: transform .24s; }
+  .recent:is(:hover, :focus-visible) .recent-preview :deep(.graph),
+  .gallery button:is(:hover, :focus-visible) .idea-media { transform: scale(1.04); }
+}
+.tile video, .feature video {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -330,7 +404,7 @@ button.tile { box-shadow: inset 0 0 0 1px var(--color-surface-soft); }
   z-index: -2;
   transition: transform .24s;
 }
-.tile::before, .feature::before, .gallery button::before {
+.tile::before, .feature::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -341,7 +415,7 @@ button.tile { box-shadow: inset 0 0 0 1px var(--color-surface-soft); }
   transition: opacity .3s cubic-bezier(.2,.7,.2,1);
 }
 .tile:hover::before, .tile:focus-visible::before { opacity: 1; }
-.tile:hover video, .feature:hover video, .gallery button:hover img { transform: scale(1.04); }
+.tile:hover video, .feature:hover video { transform: scale(1.04); }
 button.tile:hover { box-shadow: none; }
 .tile strong {
   position: absolute;
@@ -442,21 +516,55 @@ button.tile:hover { box-shadow: none; }
 .tool video { width: 48%; height: 100%; object-fit: cover; border-radius: 12px; }
 .tool span { display: block; font-size: 12px; margin-top: 6px; color: var(--color-muted); transition: color .2s; }
 .tool:hover span { color: var(--color-text); }
+/* 避免 body 的横向裁剪让筛选栏脱离视口滚动。 */
+:global(body:has(#inspiration)) { overflow-x: clip; }
 #inspiration { margin-top: 40px; min-height: calc(100vh - 64px); }
-.filters { justify-content: space-between; gap: 20px; }
+.filters {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--color-bg);
+  padding-block: 18px;
+  margin-block: -8px;
+  justify-content: space-between;
+  gap: 20px;
+}
 .filters .media-types { width: auto; flex: none; }
 .filters label { width: min(24%, 312px); color: var(--color-muted); flex-shrink: 0; }
 .filters input { color: var(--color-text); }
 h2 { margin: 20px 0 18px 15px; }
-.gallery button { aspect-ratio: 4 / 3; border-radius: var(--radius-md); background: var(--color-gray-medium); }
-.gallery span { position: absolute; bottom: 12px; left: 14px; right: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gallery { display: flex; align-items: flex-start; }
+.idea-column { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: inherit; }
+.gallery button { width: 100%; border-radius: var(--radius-md); background: var(--color-gray-deep); }
+.gallery button:is(:hover, :focus-visible) { background: var(--color-gray-medium); }
+.idea-clip { display: block; overflow: hidden; }
+.idea-media { display: block; position: relative; }
+.idea-media img, .idea-media video { display: block; width: 100%; object-fit: contain; }
+.idea-media video { position: absolute; inset: 0; height: 100%; background: var(--color-black); }
+.idea-caption { display: grid; gap: 6px; padding: 12px 16px 14px; }
+.idea-caption strong, .idea-caption small span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.idea-caption strong { font-size: 14px; line-height: 20px; }
+.idea-caption small { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--color-muted); font-size: 12px; line-height: 16px; }
+.idea-caption b {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--color-gray-pale);
+  color: var(--color-text-soft);
+  font-size: 10px;
+}
 .play-icon { position: absolute; top: 10px; right: 10px; padding: 5px; border-radius: 50%; background: rgba(var(--color-black-rgb), .55); }
 .load-trigger { height: 1px; }
 #inspiration > p { color: var(--color-muted); text-align: center; padding: 32px 0; }
+:global(.el-dialog.idea-dialog) { background: var(--color-black) !important; }
 .idea-detail { display: grid; grid-template-columns: 3fr 2fr; gap: 24px; }
 .idea-detail > :is(img, video) { width: 100%; height: 62vh; min-width: 0; object-fit: contain; background: var(--color-black); border-radius: var(--radius-md); }
 .idea-copy { min-width: 0; max-height: 62vh; display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere; }
-.idea-copy small { color: var(--color-muted); }
+.idea-copy small, .idea-meta { color: var(--color-muted); font-size: 13px; }
+.idea-meta { display: flex; flex-wrap: wrap; gap: 4px 16px; user-select: text; }
 .idea-copy p { overflow-y: auto; white-space: pre-wrap; line-height: 1.7; user-select: text; }
 .idea-copy .el-button {
   margin-top: auto;
@@ -487,7 +595,6 @@ h2 { margin: 20px 0 18px 15px; }
   .studios { display: block; }
   .feature { min-height: 160px; margin-bottom: 8px; }
   .feature video { object-position: center 32%; }
-  .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
   .home { padding: 12px; }
@@ -499,7 +606,7 @@ h2 { margin: 20px 0 18px 15px; }
   .tile { border-radius: 11px; }
   .tile-time { left: 8px; bottom: 6px; font-size: 10px; }
   .recent:hover strong, .recent:focus-visible strong { transform: translateY(-15px); }
-  .tile strong, .gallery span { left: 8px; bottom: 5px; font-size: 12px; }
+  .tile strong { left: 8px; bottom: 5px; font-size: 12px; }
   .composer { padding: 14px 12px 10px; font-size: 13px; border-radius: 14px; }
   .composer-tools { gap: 10px; }
   .composer-tools span { font-size: 11px; }
@@ -509,7 +616,8 @@ h2 { margin: 20px 0 18px 15px; }
   .idea-detail { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .idea-detail > :is(img, video) { height: 35dvh; }
   .idea-copy { max-height: 35dvh; }
-  .gallery button { aspect-ratio: 1.4; }
+  .idea-caption { padding-inline: 10px; }
+  .idea-caption strong { font-size: 13px; }
   h2 { margin: 15px 0; }
 }
 @media (prefers-reduced-motion: reduce) {

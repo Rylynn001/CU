@@ -608,19 +608,22 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  border: 1px solid rgba(var(--color-white-rgb), 0.18);
+  border: 0;
   border-radius: 5px;
-  background: rgba(var(--color-white-rgb), 0.08);
-  color: rgba(var(--color-white-rgb), 0.9);
+  background: var(--color-white);
+  color: var(--color-black);
   font-size: 12px;
   cursor: pointer;
-  transition: background 0.16s, border-color 0.16s, color 0.16s;
+  transition: opacity 0.16s;
+}
+
+.media-download-button:hover {
+  opacity: 0.9;
 }
 
 .media-icon-button,
 .media-tool-button,
-.media-nav,
-.media-download-button {
+.media-nav {
   border: 1px solid rgba(var(--color-white-rgb), 0.14);
   color: rgba(var(--color-white-rgb), 0.86);
   cursor: pointer;
@@ -629,8 +632,7 @@ onUnmounted(() => {
 
 .media-icon-button:hover,
 .media-tool-button:hover:not(:disabled),
-.media-nav:hover,
-.media-download-button:hover {
+.media-nav:hover {
   border-color: rgba(var(--color-white-rgb), 0.3);
   background: rgba(var(--color-white-rgb), 0.13);
   color: var(--color-white);

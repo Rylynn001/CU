@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import FavoriteHeart from './FavoriteHeart.vue'
 import ProjectManager from './ProjectManager.vue'
-import { ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
+import { useElementSize } from '@vueuse/core'
 import { Trash2 } from '@lucide/vue'
 
 interface Asset {
@@ -11,9 +12,10 @@ interface Asset {
   tag?: number
 }
 
-defineProps<{
+const props = defineProps<{
   assets: Asset[]
   loading: boolean
+  inProject?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -21,12 +23,52 @@ const emit = defineEmits<{
   openVideo: [asset: Asset]
   download: [asset: Asset]
   delete: [asset: Asset]
+  remove: [asset: Asset]
   setFavorite: [asset: Asset, tag: 0 | 1 | 2 | 3 | 4]
   contextMenu: [event: MouseEvent, asset: Asset]
 }>()
 
 const showProjectManager = ref(false)
 const currentAssetId = ref<number | undefined>(undefined)
+
+const gallery = ref<HTMLElement>()
+const { width: galleryWidth } = useElementSize(gallery)
+const ratios = reactive(new Map<number, number>())
+
+function rememberRatio(id: number, event: Event) {
+  const media = event.target
+  if (media instanceof HTMLImageElement && media.naturalHeight) {
+    ratios.set(id, media.naturalWidth / media.naturalHeight)
+  } else if (media instanceof HTMLVideoElement && media.videoHeight) {
+    ratios.set(id, media.videoWidth / media.videoHeight)
+  }
+}
+
+const layout = computed(() => {
+  const gap = galleryWidth.value < 600 ? 10 : 18
+  const count = Math.min(5, Math.max(2, Math.round(galleryWidth.value / 300)))
+  const width = Math.max(0, (galleryWidth.value - gap * (count - 1)) / count)
+  const heights = Array<number>(count).fill(0)
+  // 按最短列排布，只更新位置，避免换列时重新加载图片和视频。
+  const items = props.assets.map(asset => {
+    const top = Math.min(...heights)
+    const column = heights.indexOf(top)
+    const height = width / (ratios.get(asset.id) || 1)
+    const fileName = asset.location.split(/[/\\]/).pop()
+    heights[column] = top + height + gap
+    return {
+      asset,
+      mediaUrl: `/api/api-proxy/output/${fileName}`,
+      style: {
+        top: top + 'px',
+        left: column * (width + gap) + 'px',
+        width: width + 'px',
+        height: height + 'px',
+      },
+    }
+  })
+  return { items, height: Math.max(...heights) - gap }
+})
 
 function openAddToProjectDialog(asset: Asset) {
   currentAssetId.value = asset.id
@@ -36,10 +78,6 @@ function openAddToProjectDialog(asset: Asset) {
 function handleProjectManagerClose() {
   showProjectManager.value = false
   currentAssetId.value = undefined
-}
-
-function getMediaUrl(location: string) {
-  return `/api/api-proxy/output/${location.split(/[/\\]/).pop()}`
 }
 
 function isVideo(asset: Asset): boolean {
@@ -59,13 +97,14 @@ function isVideo(asset: Asset): boolean {
 
   <div v-else-if="assets.length === 0" class="empty">
     <div class="empty-orb" />
-    <p class="empty-text">暂无资产</p>
+    <p class="empty-text">{{ inProject ? '该分类下暂无资产' : '暂无资产' }}</p>
   </div>
 
-  <div v-else class="gallery">
+  <div v-else ref="gallery" class="gallery" :style="{ height: layout.height + 'px' }">
     <div
-      v-for="asset in assets"
+      v-for="{ asset, mediaUrl, style } in layout.items"
       :key="asset.id"
+      :style="style"
       class="gallery-item"
       @contextmenu.prevent="emit('contextMenu', $event, asset)"
     >
@@ -74,22 +113,24 @@ function isVideo(asset: Asset): boolean {
         class="gallery-media video-thumb"
         @click="emit('openVideo', asset)"
       >
-        <video :src="getMediaUrl(asset.location)" class="gallery-media" preload="metadata" />
+        <video :src="mediaUrl" class="gallery-media" preload="metadata"
+          @loadedmetadata="rememberRatio(asset.id, $event)" />
         <div class="video-play-icon">▶</div>
       </div>
       <img
         v-else
-        :src="getMediaUrl(asset.location)"
+        :src="mediaUrl"
         class="gallery-media"
+        alt=""
+        @load="rememberRatio(asset.id, $event)"
         @click="emit('preview', asset)" loading="lazy" />
-      <div class="gallery-info">
-        <span class="gallery-name">{{ asset.location.split(/[/\\]/).pop() }}</span>
-        <span v-if="isVideo(asset)" class="gallery-type">视频</span>
-      </div>
       <button class="download-btn" @click.stop="emit('download', asset)" title="下载">
         <span>⬇</span>
       </button>
-      <div class="action-buttons">
+      <div v-if="inProject" class="action-buttons">
+        <button class="action-btn delete-btn" title="移除" aria-label="从分类移除" @click.stop="emit('remove', asset)">✕</button>
+      </div>
+      <div v-else class="action-buttons">
         <button class="action-btn delete-btn" title="删除资产" aria-label="删除资产" @click.stop="emit('delete', asset)">
           <Trash2 :size="14" aria-hidden="true" />
         </button>
@@ -107,6 +148,7 @@ function isVideo(asset: Asset): boolean {
 
   <!-- 项目管理器 -->
   <ProjectManager
+    v-if="!inProject"
     :visible="showProjectManager"
     :asset-id="currentAssetId"
     mode="add"
@@ -167,37 +209,28 @@ function isVideo(asset: Asset): boolean {
   letter-spacing: 2px;
 }
 .gallery {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 20px;
+  position: relative;
 }
 .gallery-item {
-  position: relative;
-  border-radius: 12px;
+  position: absolute;
+  border-radius: var(--radius-md);
   overflow: hidden;
-  background: rgba(var(--color-white-rgb), 0.03);
-  border: 1px solid rgba(var(--color-white-rgb), 0.08);
-  transition: transform 0.2s, border-color 0.2s;
+  background: var(--color-gray-deep);
+  transition: transform 0.2s;
 }
 .gallery-item:hover {
   transform: translateY(-4px);
-  border-color: rgba(var(--color-white-rgb), 0.24);
 }
 .gallery-media {
   width: 100%;
-  height: 260px;
+  height: 100%;
   object-fit: cover;
   display: block;
   cursor: pointer;
 }
 .video-thumb {
   position: relative;
-  height: 260px;
   background: var(--color-black);
-  cursor: pointer;
-}
-.video-thumb video {
-  height: 260px;
 }
 .video-play-icon {
   position: absolute;
@@ -213,31 +246,10 @@ function isVideo(asset: Asset): boolean {
 .video-thumb:hover .video-play-icon {
   background: rgba(var(--color-black-rgb), 0.4);
 }
-.gallery-info {
-  padding: 10px 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.gallery-name {
-  font-size: 12px;
-  color: rgba(var(--color-white-rgb), 0.4);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 85%;
-}
-.gallery-type {
-  font-size: 11px;
-  color: var(--color-muted);
-  background: rgba(var(--color-white-rgb), 0.08);
-  padding: 2px 7px;
-  border-radius: 10px;
-}
 .download-btn {
   position: absolute;
-  bottom: 44px;
-  right: 10px;
+  bottom: 10px;
+  left: 10px;
   width: 30px; height: 30px;
   border-radius: 50%;
   background: rgba(var(--color-black-rgb), 0.5);

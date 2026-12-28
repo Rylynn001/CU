@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { useMediaQuery } from '@vueuse/core'
+import { useEventListener, useMediaQuery } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { PanelLeft, Sparkle, Compass, Frame, FolderClosed, Image, Video, Clapperboard,
@@ -12,6 +12,7 @@ import { forgetCanvasTasks } from '../services/canvasTaskMonitor'
 
 defineProps<{ recent: CanvasSummary[] }>()
 const emit = defineEmits<{ 'boards-changed': [] }>()
+useEventListener(window, 'focus', () => emit('boards-changed'))
 const actionDialog = ref<InstanceType<typeof CanvasActionDialog>>()
 const compact = defineModel<boolean>('compact', { required: true })
 const narrow = useMediaQuery('(max-width: 1100px)')
@@ -93,12 +94,12 @@ async function handleLogout() {
       </button>
     </div>
     <RouterLink to="/assets" class="item account" :title="currentUserName" @click="closeMobileNav">
-      <span class="avatar">{{ currentUserName.slice(0, 1) }}</span>
-      <span v-if="!compact">{{ currentUserName }}</span>
+      <span>Hi！{{ compact ? '' : currentUserName }}</span>
     </RouterLink>
     <div class="nav-scroll" @click="closeMobileNav">
       <div v-for="group in groups" :key="group[0]!.path" class="group-links">
         <RouterLink v-for="item in group" :key="item.path" :to="item.path" class="item"
+          :target="item.path === '/canvas' ? '_blank' : undefined"
           :class="{ selected: isActive(item.path) }" :title="item.label">
           <component :is="item.icon" :size="18" :fill="item.path === '/' ? 'currentColor' : 'none'" />
           <span v-if="!compact">{{ item.label }}</span>
@@ -107,13 +108,13 @@ async function handleLogout() {
       <section v-if="!compact" aria-label="最近画布">
         <div class="section-title">最近画布<RouterLink to="/canvas?all=1">全部</RouterLink></div>
         <div v-for="board in recent" :key="board.id" class="board-row">
-          <RouterLink class="item" :title="board.name" :to="{ path: '/canvas', query: { id: board.id } }">
+          <RouterLink class="item" :title="board.name" :to="{ path: '/canvas', query: { id: board.id } }" target="_blank" rel="noopener">
             <Frame :size="16" /><span>{{ board.name }}</span>
           </RouterLink>
           <button title="重命名画布" :aria-label="`重命名画布「${board.name}」`" @click.stop="actionDialog?.openCanvasDialog('rename', board)"><Pencil :size="14" /></button>
           <button title="删除画布" :aria-label="`删除画布「${board.name}」`" @click.stop="actionDialog?.openCanvasDialog('delete', board)"><Trash2 :size="14" /></button>
         </div>
-        <RouterLink to="/canvas?create=1" class="item"><Plus :size="16" />新建画布</RouterLink>
+        <RouterLink to="/canvas?create=1" class="item" target="_blank" rel="noopener"><Plus :size="16" />新建画布</RouterLink>
       </section>
     </div>
     <button class="item logout" title="退出登录" @click="handleLogout">
@@ -136,7 +137,7 @@ async function handleLogout() {
   font-size: 14px;
   transition: width 240ms cubic-bezier(0.2, 0, 0, 1), padding 240ms cubic-bezier(0.2, 0, 0, 1);
 }
-.brand, .item, .brand button, .avatar {
+.brand, .item, .brand button {
   display: flex;
   align-items: center;
 }
@@ -158,13 +159,12 @@ async function handleLogout() {
   min-width: 0;
   transition: padding 240ms cubic-bezier(0.2, 0, 0, 1), gap 240ms cubic-bezier(0.2, 0, 0, 1), background-color 160ms ease, color 160ms ease;
 }
-.item svg, .avatar, .account { flex-shrink: 0; }
+.item svg, .account { flex-shrink: 0; }
 .item span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 button { cursor: pointer; border: 0; background: transparent; border-radius: var(--radius-sm); }
 .item:hover, .brand button:hover { background: var(--color-raised); color: var(--color-white); }
 .item.selected { background: var(--color-selected); font-weight: 600; }
 .account { border: 1px solid var(--color-border); padding-inline: 9px; }
-.avatar { width: 20px; height: 20px; justify-content: center; border-radius: 5px; background: #9067ed; font-size: 12px; }
 .section-title, .logout { color: var(--color-muted); font-size: 13px; }
 .section-title, .board-row { display: flex; align-items: center; min-width: 0; }
 .section-title { justify-content: space-between; margin: 0 4px 4px 10px; }

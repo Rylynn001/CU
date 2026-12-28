@@ -20,7 +20,7 @@ import { cacheAssetFavoriteTags } from '../composables/useAssetFavorites'
 import MediaViewer from '../components/MediaViewer.vue'
 import AiChatPanel from '../components/AiChatPanel.vue'
 import CanvasDirector from '../components/CanvasDirector.vue'
-import { authFetch, createCanvas, deleteCanvas, generateCanvasDepth, getApiModels, getCanvas, listCanvases, renameCanvas, saveCanvas, uploadInputImage, type ApiModel, type CanvasSummary, type CanvasDocument } from '../api/apiService'
+import { authFetch, createCanvas, deleteCanvas, generateCanvasDepth, getApiModels, getCanvas, getCanvasAssets, listCanvases, renameCanvas, saveCanvas, uploadInputImage, type ApiModel, type CanvasSummary, type CanvasDocument } from '../api/apiService'
 import { DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, canvasActionsKey, canvasAssetNodes, canvasReferences, collectInputs, makeNode, nodeKinds, seedanceTask, seedanceVersion, validConnection, type CanvasAsset, type CanvasNode, type CanvasEdge, type CanvasParameterValue, type PromptOptimizationTarget } from '../services/canvasGraph'
 import { arrangeCanvas } from '../services/arrangeCanvas'
 import { forgetCanvasTasks, refreshCanvasTasks, setActiveCanvas, subscribeCanvasTasks, trackCanvasTasks } from '../services/canvasTaskMonitor'
@@ -31,6 +31,12 @@ import '@vue-flow/minimap/dist/style.css'
 
 const flow = useVueFlow('creative-canvas')
 const router = useRouter()
+// 新标签页不能直接接收路由状态，取出该页的提示词后沿用原有流程。
+const canvasPrompt = window.sessionStorage?.getItem('canvasPrompt')
+if (canvasPrompt) {
+  window.history.replaceState({ ...window.history.state, studioPrompt: canvasPrompt }, '')
+  window.sessionStorage.removeItem('canvasPrompt')
+}
 const { removeEdges } = flow
 const nodes = ref<CanvasNode[]>([])
 const edges = ref<CanvasEdge[]>([])
@@ -47,6 +53,11 @@ const boards = ref<CanvasSummary[]>([])
 const activeId = ref<number>()
 const activeBoard = computed(() => boards.value.find(board => board.id === activeId.value))
 const name = ref('')
+watch(name, (title, _, onCleanup) => {
+  const original = window.document.title
+  window.document.title = `${title} · ${original}`
+  onCleanup(() => { window.document.title = original })
+})
 const loading = ref(false)
 const ready = ref(false)
 const loadError = ref('')
@@ -364,21 +375,21 @@ watch(snapshot, () => {
 async function hydrateAssets() {
   const ids = [...assetSources.value.keys()]
   if (!ids.length) return
-  const response = await authFetch('/api/api-proxy/assets/by-ids', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) })
-  if (!response.ok) throw new Error('素材预览加载失败，可重新打开画布重试')
-  const data = await response.json()
-  cacheAssetFavoriteTags(data.assets ?? [])
+  const items = await getCanvasAssets(ids)
+  cacheAssetFavoriteTags(items)
   // 已删除的资产不会在查询结果中返回，避免每轮任务同步都重复拉取。
-  const found = new Set<number>((data.assets ?? []).map((asset: CanvasAsset) => asset.id))
+  const found = new Set(items.map(asset => asset.id))
   for (const id of ids) {
     if (found.has(id)) continue
     unavailableAssets.add(id)
     delete assets.value[id]
   }
-  for (const asset of data.assets ?? []) {
-    const filename = String(asset.location).split(/[/\\]/).pop()!
-    assets.value[asset.id] = { id: asset.id, type: asset.asset_type === 'video' ? 'video' : 'image', url: `/api/api-proxy/output/${encodeURIComponent(filename)}` }
-  }
+  for (const { id, type, url } of items) assets.value[id] = { id, type, url }
+}
+
+function openBoardTab(id?: number) {
+  const query = id === undefined ? { create: '1' } : { id }
+  window.open(router.resolve({ path: '/canvas', query }).href, '_blank', 'noopener')
 }
 
 async function openBoard(id: number, preparing = false) {
@@ -1170,6 +1181,13 @@ async function openCanvasFromRoute() {
   }
 }
 
+// 返回标签页时只更新可选画布，保留当前文档和撤销记录。
+async function refreshBoardList() {
+  if (listLoading.value || creating.value) return
+  const list = await listCanvases().catch(() => undefined)
+  if (list && !disposed) boards.value = list
+}
+
 watch(() => router.currentRoute.value.query, () => {
   if (homeMode.value && !listLoading.value && router.currentRoute.value.path === '/canvas') {
     void openCanvasFromRoute()
@@ -1177,6 +1195,7 @@ watch(() => router.currentRoute.value.query, () => {
 })
 
 onMounted(async () => {
+  window.addEventListener('focus', refreshBoardList)
   window.addEventListener('wheel', preventBrowserZoom, { capture: true, passive: false })
   window.addEventListener('keydown', keydown)
   window.addEventListener('paste', paste)
@@ -1192,7 +1211,7 @@ onMounted(async () => {
   if (images.status === 'rejected' || videos.status === 'rejected') ElMessage.warning('部分模型加载失败，请刷新页面重试')
   await openCanvasFromRoute()
 })
-onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTasks(); setActiveCanvas(); window.removeEventListener('keydown', keydown); window.removeEventListener('paste', paste); window.removeEventListener('beforeunload', beforeUnload); window.removeEventListener('wheel', preventBrowserZoom, { capture: true }) })
+onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTasks(); setActiveCanvas(); window.removeEventListener('focus', refreshBoardList); window.removeEventListener('keydown', keydown); window.removeEventListener('paste', paste); window.removeEventListener('beforeunload', beforeUnload); window.removeEventListener('wheel', preventBrowserZoom, { capture: true }) })
 </script>
 
 <template>
@@ -1201,7 +1220,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
       <button type="button" class="canvas-brand" aria-label="返回首页" title="返回首页" @click="returnToCanvases">
         <span class="brand-swoosh" aria-hidden="true" />
       </button>
-      <ElSelect :model-value="activeId" :disabled="loading || submitting.size > 0 || uploadBusy || chatBusy" placeholder="选择画布" class="board-select" @change="openBoard">
+      <ElSelect :model-value="activeId" :disabled="loading" placeholder="选择画布" class="board-select" @change="openBoardTab">
         <ElOption v-for="board in boards" :key="board.id" :value="board.id" :label="board.name" />
       </ElSelect>
       <Button v-if="activeBoard" variant="ghost" size="icon-sm" title="重命名画布" aria-label="重命名画布"
@@ -1338,7 +1357,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
     <AiChatPanel ref="chatPanel" v-model="chatPanelOpen" :canvas-id="homeMode ? homeCanvasId : activeId" :prepare-canvas="prepareChatCanvas" :references="chatReferences" :boards="boards" :rename-canvas="renameBoard" :delete-canvas="removeBoard" :create-canvas="createNamedBoard"
       :home-mode="homeMode" :home-loading="listLoading || loading || creating" :home-error="loadError" @select-canvas="homeCanvasId = $event"
       @apply-prompt="applyOptimizedPrompt" @assets-request="openAssetLibrary('chat')"
-      @create-canvas="chatPanel?.openCreateCanvasDialog()" @open-canvas="openBoard" @canvas-changed="syncGenerationNodes" @busy-change="chatBusy = $event" />
+      @create-canvas="openBoardTab()" @open-canvas="openBoardTab" @canvas-changed="syncGenerationNodes" @busy-change="chatBusy = $event" />
     <Teleport to="body">
       <ElButton
         v-if="edgeDisconnect && flow.findEdge(edgeDisconnect.id)"

@@ -48,6 +48,8 @@ export interface Inspiration {
   videoUrl: string
   author: string
   ratio: string
+  width: number
+  height: number
 }
 
 export async function searchInspirations(
@@ -141,10 +143,22 @@ export async function deleteCanvas(canvasId: number): Promise<void> {
   if (!res.ok) throw new Error((await res.text()) || `画布删除失败: ${res.status}`)
 }
 
-export async function getCanvas(canvasId: number): Promise<{ id: number; name: string; document: CanvasDocument }> {
-  const res = await authFetch(`${BASE}/canvases/${canvasId}`)
+export async function getCanvas(canvasId: number, signal?: AbortSignal): Promise<{ id: number; name: string; document: CanvasDocument }> {
+  const res = await authFetch(`${BASE}/canvases/${canvasId}`, { signal })
   if (!res.ok) throw new Error(`画布加载失败: ${res.status}`)
   return res.json()
+}
+
+export async function getCanvasAssets(ids: number[], signal?: AbortSignal) {
+  const res = await authFetch(`${BASE}/assets/by-ids`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }), signal,
+  })
+  if (!res.ok) throw new Error('素材预览加载失败，可重新打开画布重试')
+  const { assets = [] }: { assets?: { id: number; asset_type: string; location: string; tag?: number }[] } = await res.json()
+  return assets.map(({ id, asset_type, location, tag }) => {
+    const filename = location.split(/[/\\]/).pop()!
+    return { id, tag, type: asset_type === 'video' ? 'video' : 'image', url: `${BASE}/output/${encodeURIComponent(filename)}` } as const
+  })
 }
 
 export async function saveCanvas(canvasId: number, payload: { name: string; document: CanvasDocument; base_node_ids: string[] }): Promise<{ document: CanvasDocument }> {

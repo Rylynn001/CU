@@ -679,50 +679,16 @@ onUnmounted(() => {
                 </div>
               </div>
 
-              <!-- 资产网格 -->
-              <div v-if="categoryAssetsLoading" class="loading">
-                <div class="breath-ring">
-                  <div class="ring r1" /><div class="ring r2" /><div class="ring r3" />
-                  <div class="center-dot" />
-                </div>
-                <p class="loading-text">加载中...</p>
-              </div>
-
-              <div v-else-if="categoryAssets.length === 0" class="empty">
-                <div class="empty-orb" />
-                <p class="empty-text">该分类下暂无资产</p>
-              </div>
-
-              <div v-else class="gallery">
-                <div
-                  v-for="asset in categoryAssets"
-                  :key="asset.id"
-                  class="gallery-item"
-                  @contextmenu.prevent="openRecordMenu($event, asset)"
-                >
-                  <div
-                    v-if="isVideo(asset)"
-                    class="gallery-media video-thumb"
-                    @click="openVideo(asset, categoryAssets)"
-                  >
-                    <video :src="getMediaUrl(asset.location)" class="gallery-media" preload="metadata" />
-                    <div class="video-play-icon">▶</div>
-                  </div>
-                  <img
-                    v-else
-                    :src="getMediaUrl(asset.location)"
-                    class="gallery-media"
-                    @click="previewImage(asset, categoryAssets)" loading="lazy" />
-                  <div class="gallery-info">
-                    <span class="gallery-name">{{ asset.location.split(/[/\\]/).pop() }}</span>
-                    <span v-if="isVideo(asset)" class="gallery-type">视频</span>
-                  </div>
-                  <button class="download-btn" @click.stop="downloadAsset(asset)" title="下载">
-                    <span>⬇</span>
-                  </button>
-                  <button class="remove-asset-btn" @click.stop="removeAssetFromCategory(asset)" title="移除">✕</button>
-                </div>
-              </div>
+              <AssetGrid
+                in-project
+                :assets="categoryAssets"
+                :loading="categoryAssetsLoading"
+                @preview="(a) => previewImage(a, categoryAssets)"
+                @open-video="(a) => openVideo(a, categoryAssets)"
+                @download="downloadAsset"
+                @remove="removeAssetFromCategory"
+                @context-menu="openRecordMenu"
+              />
             </template>
           </template>
         </template>
@@ -1167,41 +1133,7 @@ onUnmounted(() => {
   color: var(--color-danger);
 }
 
-/* ── 加载 / 空态 ── */
-.loading {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 24px;
-  padding: 80px 0;
-}
-.loading-text {
-  font-size: 13px;
-  color: rgba(var(--color-white-rgb), 0.35);
-  letter-spacing: 2px;
-}
-
-.breath-ring {
-  position: relative;
-  width: 100px; height: 100px;
-  display: flex; align-items: center; justify-content: center;
-}
-.ring {
-  position: absolute;
-  border-radius: 50%;
-  border: 1.5px solid rgba(var(--color-white-rgb), 0.42);
-  animation: breathe 3s ease-in-out infinite;
-}
-.r1 { width: 100%; height: 100%; animation-delay: 0s; }
-.r2 { width: 72%; height: 72%; animation-delay: 0.5s; border-color: rgba(var(--color-white-rgb), 0.2); }
-.r3 { width: 44%; height: 44%; animation-delay: 1s; border-color: rgba(var(--color-white-rgb), 0.28); }
-.center-dot {
-  width: 10px; height: 10px;
-  border-radius: 50%;
-  background: rgba(var(--color-white-rgb), 0.72);
-  animation: pulse-dot 2s ease-in-out infinite;
-}
-
+/* ── 空态 ── */
 .empty {
   display: flex;
   flex-direction: column;
@@ -1274,127 +1206,8 @@ onUnmounted(() => {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.7; transform: scale(0.95); }
 }
-@keyframes pulse-dot {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
-}
 @keyframes spin {
   to { transform: rotate(360deg); }
-}
-
-/* ── 资产网格 ── */
-.gallery {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
-  gap: 20px;
-}
-.gallery-item {
-  position: relative;
-  border-radius: 12px;
-  overflow: hidden;
-  background: rgba(var(--color-white-rgb), 0.03);
-  border: 1px solid rgba(var(--color-white-rgb), 0.08);
-  transition: transform 0.2s, border-color 0.2s;
-}
-.gallery-item:hover {
-  transform: translateY(-4px);
-  border-color: rgba(var(--color-white-rgb), 0.24);
-}
-.gallery-media {
-  width: 100%;
-  height: 260px;
-  object-fit: cover;
-  display: block;
-  cursor: pointer;
-}
-.video-thumb {
-  position: relative;
-  height: 260px;
-  background: var(--color-black);
-  cursor: pointer;
-}
-.video-thumb video {
-  height: 260px;
-}
-.video-play-icon {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 32px;
-  color: rgba(var(--color-white-rgb), 0.8);
-  background: rgba(var(--color-black-rgb), 0.25);
-  transition: background 0.2s;
-}
-.video-thumb:hover .video-play-icon {
-  background: rgba(var(--color-black-rgb), 0.4);
-}
-.gallery-info {
-  padding: 10px 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.gallery-name {
-  font-size: 12px;
-  color: rgba(var(--color-white-rgb), 0.4);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 85%;
-}
-.gallery-type {
-  font-size: 11px;
-  color: var(--color-muted);
-  background: rgba(var(--color-white-rgb), 0.08);
-  padding: 2px 7px;
-  border-radius: 10px;
-}
-.download-btn {
-  position: absolute;
-  bottom: 44px;
-  right: 10px;
-  width: 30px; height: 30px;
-  border-radius: 50%;
-  background: rgba(var(--color-black-rgb), 0.5);
-  border: none;
-  color: var(--color-white);
-  font-size: 13px;
-  cursor: pointer;
-  display: flex; align-items: center; justify-content: center;
-  opacity: 0;
-  transition: all 0.2s;
-  backdrop-filter: blur(4px);
-}
-.gallery-item:hover .download-btn { opacity: 1; }
-.download-btn:hover { background: rgba(var(--color-white-rgb), 0.18); transform: scale(1.1); }
-
-.remove-asset-btn {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: rgba(var(--color-black-rgb), 0.6);
-  border: 1px solid rgba(var(--color-white-rgb), 0.2);
-  color: rgba(var(--color-white-rgb), 0.8);
-  font-size: 14px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0;
-  transition: all 0.2s;
-  z-index: 2;
-  backdrop-filter: blur(4px);
-}
-.gallery-item:hover .remove-asset-btn { opacity: 1; }
-.remove-asset-btn:hover {
-  background: rgba(var(--color-danger-rgb), 0.9);
-  border-color: rgba(var(--color-danger-rgb), 0.8);
-  transform: scale(1.15);
 }
 
 /* ── 内联编辑输入框 ── */
@@ -1423,8 +1236,7 @@ onUnmounted(() => {
 .cat-tab.active,
 .refresh-btn,
 .load-more-btn,
-.dialog-btn.confirm,
-.gallery-item:hover {
+.dialog-btn.confirm {
   border-color: rgba(var(--color-white-rgb), 0.24);
 }
 
@@ -1466,7 +1278,6 @@ onUnmounted(() => {
 }
 
 .bc-link,
-.gallery-type,
 .cat-tab.active .cat-count {
   color: var(--color-muted);
 }
@@ -1474,27 +1285,8 @@ onUnmounted(() => {
   color: var(--color-text);
 }
 
-.cat-tab.active .cat-count,
-.gallery-type {
+.cat-tab.active .cat-count {
   background: rgba(var(--color-white-rgb), 0.08);
-}
-
-.ring {
-  border-color: rgba(var(--color-white-rgb), 0.24);
-}
-.r2,
-.r3 {
-  border-color: rgba(var(--color-white-rgb), 0.18);
-}
-.center-dot {
-  background: rgba(var(--color-white-rgb), 0.72);
-}
-
-.gallery-item:hover {
-  transform: translateY(-4px);
-}
-.download-btn:hover {
-  background: rgba(var(--color-white-rgb), 0.18);
 }
 
 .inline-input {
