@@ -11,6 +11,7 @@ import AssetSidebar from '../components/AssetSidebar.vue'
 import MediaViewer from '../components/MediaViewer.vue'
 // 历史记录面板
 import HistoryPanel from '../components/HistoryPanel.vue'
+import AssetThumbnail from '../components/AssetThumbnail.vue'
 // 图片编辑器（图生视频时可涂抹参考图）
 import ImageEditor from '../components/ImageEditor.vue'
 import ModelViewer from '../components/ModelViewer.vue'
@@ -1058,13 +1059,13 @@ onUnmounted(() => {
           </template>
           <template #result="{ record: rec }">
             <div v-if="rec.videoUrl" class="card-video">
-              <div
+              <AssetThumbnail
                 class="video-thumb"
-                @click="openVideo(rec.videoUrl, rec.outputAssetId)"
+                :src="rec.videoUrl"
+                is-video
+                @open="openVideo(rec.videoUrl, rec.outputAssetId)"
                 @contextmenu.prevent="rec.outputAssetId && openRecordMenu($event, rec.outputAssetId, rec.videoUrl)"
               >
-                <video :src="rec.videoUrl" class="video-player" preload="metadata" />
-                <div class="video-play-icon">▶</div>
                 <button class="download-btn" @click.stop="downloadVideo(rec.videoUrl)" title="下载">
                   <span>⬇</span>
                 </button>
@@ -1080,7 +1081,7 @@ onUnmounted(() => {
                     @change="(t) => setVideoFavorite(rec, t)"
                   />
                 </span>
-              </div>
+              </AssetThumbnail>
             </div>
           </template>
         </HistoryPanel>
@@ -1281,33 +1282,13 @@ onUnmounted(() => {
   position: relative; width: min(100%, 900px); border-radius: 12px; overflow: hidden; background: var(--color-black);
 }
 
-.video-player {
-  width: 100%; height: auto; aspect-ratio: 16 / 9;
-  display: block; border-radius: 10px;
-  object-fit: contain;
-  pointer-events: none;
-}
-
 .video-thumb {
   position: relative;
-  cursor: pointer;
+  aspect-ratio: 16 / 9;
   border-radius: 10px;
   overflow: hidden;
 }
-.video-play-icon {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 36px;
-  color: rgba(var(--color-white-rgb), 0.85);
-  background: rgba(var(--color-black-rgb), 0.3);
-  transition: background 0.2s;
-}
-.video-thumb:hover .video-play-icon {
-  background: rgba(var(--color-black-rgb), 0.5);
-}
+.video-thumb :deep(video) { object-fit: contain; }
 .video-thumb:hover .download-btn {
   opacity: 1;
 }

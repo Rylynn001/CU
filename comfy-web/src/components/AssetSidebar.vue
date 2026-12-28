@@ -7,6 +7,7 @@ import {
   type PendingAsset, type MySubmission, type ReviewEvent,
 } from '../api/apiService'
 import FavoriteHeart from './FavoriteHeart.vue'
+import AssetThumbnail from './AssetThumbnail.vue'
 import MediaViewer from './MediaViewer.vue'
 import ProjectManager from './ProjectManager.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
@@ -1039,19 +1040,19 @@ onUnmounted(() => {
 
       <!-- 网格 -->
       <div v-else ref="thumbGridRef" class="thumb-grid" @scroll="handleThumbGridScroll">
-        <div
+        <AssetThumbnail
           v-for="asset in assets"
           :key="asset.id"
           class="thumb-item"
+          compact
+          :src="getThumb(asset)"
+          :is-video="isVideo(asset)"
           draggable="true"
           @dragstart="handleDragStart($event, asset)"
-          @click="handleAssetClick(asset)"
+          @open="handleAssetClick(asset)"
           @contextmenu.prevent="openContextMenu($event, asset)"
           :title="asset.location.split(/[/\\]/).pop()"
         >
-          <video v-if="isVideo(asset)" :src="getThumb(asset)" class="thumb-media" preload="metadata" draggable="false" />
-          <img v-else :src="getThumb(asset)" class="thumb-media" loading="lazy" draggable="false" />
-          <div v-if="isVideo(asset)" class="thumb-play">▶</div>
           <div class="thumb-action-buttons">
             <button class="thumb-action-btn" @click.stop="openAddToProjectDialog(asset)" title="添加到项目">
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1062,7 +1063,7 @@ onUnmounted(() => {
               <FavoriteHeart :tag="asset.tag || 0" :size="11" @change="(t) => setFavorite(asset, t)" />
             </span>
           </div>
-        </div>
+        </AssetThumbnail>
       </div>
 
       <!-- 加载状态 -->
@@ -1162,19 +1163,19 @@ onUnmounted(() => {
           <p class="empty-hint">该分类下暂无资产</p>
         </div>
         <div v-else-if="categoryAssets.length > 0" class="thumb-grid">
-          <div
+          <AssetThumbnail
             v-for="asset in categoryAssets"
             :key="asset.id"
             class="thumb-item"
+            compact
+            :src="getThumb(asset)"
+            :is-video="isVideo(asset)"
             draggable="true"
             @dragstart="handleDragStart($event, asset)"
-            @click="handleAssetClick(asset)"
+            @open="handleAssetClick(asset)"
             @contextmenu.prevent="openContextMenu($event, asset)"
             :title="asset.location.split(/[/\\]/).pop()"
           >
-            <video v-if="isVideo(asset)" :src="getThumb(asset)" class="thumb-media" preload="metadata" draggable="false" />
-            <img v-else :src="getThumb(asset)" class="thumb-media" loading="lazy" draggable="false" />
-            <div v-if="isVideo(asset)" class="thumb-play">▶</div>
             <div class="thumb-action-buttons">
               <button class="thumb-action-btn" @click.stop="openAddToProjectDialog(asset)" title="添加到项目">
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1183,7 +1184,7 @@ onUnmounted(() => {
               </button>
             </div>
             <button class="thumb-remove-btn" @click.stop="removeAssetFromCategory(asset)" title="移除">✕</button>
-          </div>
+          </AssetThumbnail>
         </div>
       </template>
 
@@ -1988,13 +1989,12 @@ onUnmounted(() => {
   cursor: pointer;
   background: rgba(var(--color-white-rgb), 0.04);
   border: 1px solid var(--color-border);
-  transition: border-color 0.2s, transform 0.15s;
+  transition: border-color 0.2s;
   /* 防止子元素溢出 */
   contain: layout;
 }
 .thumb-item:hover {
   border-color: rgba(var(--color-white-rgb), 0.24);
-  transform: scale(1.03);
 }
 .thumb-item:hover .thumb-action-buttons,
 .thumb-action-buttons:has(.favorited) { opacity: 1; }
@@ -2039,19 +2039,6 @@ onUnmounted(() => {
   opacity: 1;
   transition: opacity 0.2s;
   pointer-events: auto;
-}
-
-.thumb-media {
-  width: 100%; height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.thumb-play {
-  position: absolute; inset: 0;
-  display: flex; align-items: center; justify-content: center;
-  font-size: 16px; color: rgba(var(--color-white-rgb), 0.85);
-  background: rgba(var(--color-black-rgb), 0.3);
-  pointer-events: none;
 }
 
 .thumb-remove-btn {
@@ -2162,6 +2149,10 @@ onUnmounted(() => {
 .proj-item:hover {
   background: rgba(var(--color-white-rgb), 0.06);
   border-color: rgba(var(--color-white-rgb), 0.16);
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .proj-item-icon { transition: transform .24s; }
+  .proj-item:hover .proj-item-icon { transform: scale(1.04); }
 }
 .proj-item-icon {
   width: 32px; height: 32px;

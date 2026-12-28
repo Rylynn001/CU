@@ -17,7 +17,7 @@ const emit = defineEmits<{
 }>()
 
 const { assets, loading, loadingMore, activeFilter, favoriteTag, total, hasMore,
-  loadAssets, loadMore, setFilter, setFavoriteTag, setFavorite } = useAssetLibrary()
+  loadAssets, loadTrigger, setFilter, setFavoriteTag, setFavorite } = useAssetLibrary()
 const selectedAssets = ref<Asset[]>([])
 
 const showImageViewer = ref(false)
@@ -155,14 +155,10 @@ watch(() => props.visible, (val) => {
           <FavoriteHeart :tag="asset.tag || 0" :size="14" @change="(t) => setFavorite(asset, t)" />
         </span>
       </div>
-    </div>
-
-    <!-- 加载更多 -->
-    <div v-if="assets.length > 0" class="load-more-bar">
-      <button v-if="hasMore" class="load-more-btn" :disabled="loadingMore" @click="loadMore">
-        {{ loadingMore ? '加载中...' : `加载更多（已加载 ${assets.length} / ${total}）` }}
-      </button>
-      <span v-else class="no-more-text">已全部加载（{{ total }} 个）</span>
+      <div v-if="visible && hasMore" ref="loadTrigger" class="load-more-bar" role="status">
+        {{ loadingMore ? '加载中…' : `已加载 ${assets.length} / ${total}` }}
+      </div>
+      <div v-else-if="!hasMore" class="load-more-bar" role="status">已全部加载（{{ total }} 个）</div>
     </div>
 
     <template #footer>
@@ -277,6 +273,7 @@ watch(() => props.visible, (val) => {
 .gallery {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  grid-auto-rows: max-content;
   gap: 16px;
   max-height: min(460px, 55vh);
   overflow-y: auto;
@@ -460,27 +457,9 @@ watch(() => props.visible, (val) => {
 .preview-download-btn:hover { background: rgba(var(--color-white-rgb), 0.94); transform: translateY(-2px); }
 
 .load-more-bar {
-  display: flex;
-  justify-content: center;
-  padding: 14px 0 4px;
-}
-
-.load-more-btn {
-  padding: 6px 20px;
-  border-radius: 7px;
-  border: 1px solid rgba(var(--color-white-rgb), 0.28);
-  background: rgba(var(--color-white-rgb), 0.08);
-  color: rgba(var(--color-white-rgb), 0.65);
+  grid-column: 1 / -1;
+  text-align: center;
   font-size: 12px;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-.load-more-btn:hover:not(:disabled) { background: rgba(var(--color-white-rgb), 0.16); color: var(--color-white); }
-.load-more-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-
-.no-more-text {
-  font-size: 11px;
-  color: rgba(var(--color-white-rgb), 0.25);
-  align-self: center;
+  color: var(--color-muted);
 }
 </style>

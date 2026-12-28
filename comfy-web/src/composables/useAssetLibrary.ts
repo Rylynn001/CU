@@ -1,4 +1,5 @@
 import { computed, reactive, ref } from 'vue'
+import { useIntersectionObserver } from '@vueuse/core'
 import { ElMessage } from 'element-plus'
 import { authFetch, favoriteAsset } from '../api/apiService'
 import { cacheAssetFavoriteTags, setAssetFavoriteTag, type FavoriteTag } from './useAssetFavorites'
@@ -75,6 +76,11 @@ export function useAssetLibrary() {
     if (!loading.value && !loadingMore.value && hasMore.value) return loadAssets(currentPage.value + 1)
   }
 
+  const loadTrigger = ref<HTMLElement>()
+  useIntersectionObserver(loadTrigger, ([entry]) => {
+    if (entry?.isIntersecting) void loadMore()
+  })
+
   function setFilter(filter: 'all' | 'picture' | 'video') {
     activeFilter.value = filter
     return loadAssets()
@@ -92,5 +98,5 @@ export function useAssetLibrary() {
   }
 
   return { assets, search, loading, loadingMore, activeFilter, favoriteTag, total, hasMore,
-    loadAssets, loadMore, setFilter, setFavoriteTag, setFavorite }
+    loadAssets, loadMore, loadTrigger, setFilter, setFavoriteTag, setFavorite }
 }

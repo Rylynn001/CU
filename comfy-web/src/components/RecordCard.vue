@@ -119,13 +119,12 @@ function formatTime(ts: number): string {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   overflow: hidden;
-  transition: border-color 0.2s, transform 0.2s, box-shadow 0.2s;
+  transition: border-color 0.2s, box-shadow 0.2s;
   backdrop-filter: blur(18px);
   box-shadow: 0 12px 38px rgba(var(--color-black-rgb), 0.2);
 }
 .record-card:hover {
   border-color: rgba(var(--color-white-rgb), 0.24);
-  transform: translateY(-2px);
   box-shadow: var(--shadow-soft);
 }
 .record-card.generating {

@@ -24,7 +24,7 @@ defineProps<{ recent: CanvasSummary[] }>()
 const router = useRouter()
 const userName = getCurrentUserName() || '个人空间'
 const modes = [{ value: 'generate', label: '生成' }, { value: 'canvas', label: '画布' }]
-const mode = ref('canvas')
+const mode = ref('generate')
 const prompt = ref('')
 const input = ref<InstanceType<typeof MediaReferenceInput>>()
 const canvasDialog = ref<InstanceType<typeof CanvasActionDialog>>()
@@ -302,7 +302,7 @@ function formatCanvasTime(updatedAt: number) {
           @mouseenter="playVideoPreview" @mouseleave="pauseVideoPreview"
           @click="openEditor(item.path, item.tab)"
         >
-          <video :src="'/assets/videos/' + item.label + '.mp4'" muted playsinline preload="metadata" aria-hidden="true" />
+          <video :src="'/assets/videos/' + item.label + '.mp4'" muted loop playsinline preload="metadata" aria-hidden="true" />
           <strong>{{ item.label }}</strong>
         </button>
       </div>
@@ -370,7 +370,7 @@ function formatCanvasTime(updatedAt: number) {
           :target="tool.path === '/canvas' ? '_blank' : undefined"
           @mouseenter="playVideoPreview" @mouseleave="pauseVideoPreview"
         >
-          <video :src="'/assets/videos/' + tool.title + '.mp4'" muted playsinline preload="metadata" aria-hidden="true" />
+          <video :src="'/assets/videos/' + tool.title + '.mp4'" muted loop playsinline preload="metadata" aria-hidden="true" />
           <div><strong>{{ tool.title }}</strong><span>{{ tool.desc }}</span></div>
         </RouterLink>
       </div>

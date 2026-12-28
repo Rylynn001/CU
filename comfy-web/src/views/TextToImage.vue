@@ -12,6 +12,7 @@ import { Refresh, UploadFilled, Close, Setting } from '@element-plus/icons-vue'
 import AssetSidebar from '../components/AssetSidebar.vue'
 // 历史记录面板：搜索框 + 记录行 + 分页（图片/视频页共用）
 import HistoryPanel from '../components/HistoryPanel.vue'
+import AssetThumbnail from '../components/AssetThumbnail.vue'
 // 图片编辑器：涂抹/裁剪输入图
 import ImageEditor from '../components/ImageEditor.vue'
 import ModelViewer from '../components/ModelViewer.vue'
@@ -1237,11 +1238,12 @@ onUnmounted(() => {
           </template>
           <template #result="{ record: rec }">
             <div class="card-images">
-              <div
+              <AssetThumbnail
                 v-for="(src, i) in rec.images" :key="i" class="card-image-wrap"
+                :src="src"
+                @open="previewImage(src, rec.images)"
                 @contextmenu.prevent="rec.outputAssetIds?.[i] && openRecordMenu($event, rec.outputAssetIds[i], src)"
               >
-                <img :src="src" class="card-image" @click="previewImage(src, rec.images)" loading="lazy" />
                 <button class="download-btn" @click="downloadImage(src)" title="下载">
                   <span>⬇</span>
                 </button>
@@ -1257,7 +1259,7 @@ onUnmounted(() => {
                     @change="(t) => setImageFavorite(rec, i, t)"
                   />
                 </span>
-              </div>
+              </AssetThumbnail>
             </div>
           </template>
         </HistoryPanel>
@@ -1583,11 +1585,14 @@ onUnmounted(() => {
 .card-image-wrap {
   position: relative;
   min-width: 0;
-}
-.card-image {
-  width: 100%; max-height: 600px;
+  align-self: start;
+  overflow: hidden;
   border-radius: 12px; box-shadow: 0 4px 24px rgba(var(--color-black-rgb), 0.4);
-  display: block; object-fit: contain; cursor: pointer;
+}
+.card-image-wrap :deep(img) {
+  height: auto;
+  max-height: 600px;
+  object-fit: contain;
 }
 .card-image-wrap:hover .download-btn { opacity: 1; }
 .card-image-wrap:hover .add-to-project-btn { opacity: 1; }

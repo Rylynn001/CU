@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import FavoriteHeart from './FavoriteHeart.vue'
+import AssetThumbnail from './AssetThumbnail.vue'
 import ProjectManager from './ProjectManager.vue'
 import { computed, reactive, ref } from 'vue'
 import { useElementSize } from '@vueuse/core'
@@ -101,29 +102,17 @@ function isVideo(asset: Asset): boolean {
   </div>
 
   <div v-else ref="gallery" class="gallery" :style="{ height: layout.height + 'px' }">
-    <div
+    <AssetThumbnail
       v-for="{ asset, mediaUrl, style } in layout.items"
       :key="asset.id"
       :style="style"
       class="gallery-item"
+      :src="mediaUrl"
+      :is-video="isVideo(asset)"
+      @measure="rememberRatio(asset.id, $event)"
+      @open="isVideo(asset) ? emit('openVideo', asset) : emit('preview', asset)"
       @contextmenu.prevent="emit('contextMenu', $event, asset)"
     >
-      <div
-        v-if="isVideo(asset)"
-        class="gallery-media video-thumb"
-        @click="emit('openVideo', asset)"
-      >
-        <video :src="mediaUrl" class="gallery-media" preload="metadata"
-          @loadedmetadata="rememberRatio(asset.id, $event)" />
-        <div class="video-play-icon">▶</div>
-      </div>
-      <img
-        v-else
-        :src="mediaUrl"
-        class="gallery-media"
-        alt=""
-        @load="rememberRatio(asset.id, $event)"
-        @click="emit('preview', asset)" loading="lazy" />
       <button class="download-btn" @click.stop="emit('download', asset)" title="下载">
         <span>⬇</span>
       </button>
@@ -143,7 +132,7 @@ function isVideo(asset: Asset): boolean {
           <FavoriteHeart :tag="asset.tag || 0" @change="(t) => emit('setFavorite', asset, t)" />
         </span>
       </div>
-    </div>
+    </AssetThumbnail>
   </div>
 
   <!-- 项目管理器 -->
@@ -216,35 +205,6 @@ function isVideo(asset: Asset): boolean {
   border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--color-gray-deep);
-  transition: transform 0.2s;
-}
-.gallery-item:hover {
-  transform: translateY(-4px);
-}
-.gallery-media {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-  cursor: pointer;
-}
-.video-thumb {
-  position: relative;
-  background: var(--color-black);
-}
-.video-play-icon {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 32px;
-  color: rgba(var(--color-white-rgb), 0.8);
-  background: rgba(var(--color-black-rgb), 0.25);
-  transition: background 0.2s;
-}
-.video-thumb:hover .video-play-icon {
-  background: rgba(var(--color-black-rgb), 0.4);
 }
 .download-btn {
   position: absolute;

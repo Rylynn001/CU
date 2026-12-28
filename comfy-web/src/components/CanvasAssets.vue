@@ -25,7 +25,7 @@ const keyword = refDebounced(query, 250)
 const multiple = ref(false)
 const selected = ref(new Set<number>())
 const grid = ref<HTMLElement>()
-const { assets: library, loading, loadingMore, search, favoriteTag, hasMore, loadAssets, loadMore } = useAssetLibrary()
+const { assets: library, loading, loadingMore, search, favoriteTag, hasMore, loadAssets, loadTrigger } = useAssetLibrary()
 favoriteTag.value = 0
 
 watch(scope, () => {
@@ -43,7 +43,7 @@ watch([scope, keyword, favoriteTag], () => {
   if (!all.value) return
   search.value = keyword.value.trim()
   void loadAssets()
-})
+}, { immediate: true })
 watch(favoriteChange, () => {
   if (all.value && favoriteTag.value) void loadAssets()
 })
@@ -129,8 +129,9 @@ function startDrag(event: DragEvent, item: Asset & { label: string }) {
           <div class="item-favorite" @click.stop><CanvasFavorite :asset-id="item.id" /></div>
         </div>
       </div>
-      <Button v-if="all && hasMore && !loading" class="load-more" variant="ghost" size="sm"
-        :disabled="loadingMore" @click="loadMore">{{ loadingMore ? '加载中…' : '加载更多' }}</Button>
+      <div v-if="all && hasMore && !loading" :key="library.length" ref="loadTrigger" class="load-more" role="status">
+        {{ loadingMore ? '加载中…' : '' }}
+      </div>
     </div>
     <footer v-if="multiple">
       <span>已选 {{ chosen.length }} 项</span>
@@ -150,8 +151,8 @@ function startDrag(event: DragEvent, item: Asset & { label: string }) {
 .asset-search { flex: 1; min-width: 0; padding: 0 10px; height: 34px; border-radius: var(--radius-sm); background: var(--color-gray-medium); color: var(--color-muted); }
 .asset-search:focus-within { outline: 2px solid var(--color-info); }
 .asset-search input { min-width: 0; flex: 1; background: none; border: 0; color: var(--color-text); font-size: 12px; }
-.asset-tools button, footer button, .load-more { cursor: pointer; }
-.asset-tools button:hover, .load-more:hover, footer button:hover:enabled { background: var(--color-gray-pale); color: var(--color-text); }
+.asset-tools button, footer button { cursor: pointer; }
+.asset-tools button:hover, footer button:hover:enabled { background: var(--color-gray-pale); color: var(--color-text); }
 .asset-tools button[aria-pressed=true] { background: var(--color-gray-light); }
 .asset-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 4px; margin: 0 -4px; }
 .asset-scroll p { padding: 36px 0; text-align: center; color: var(--color-muted); font-size: 13px; }
@@ -173,6 +174,6 @@ function startDrag(event: DragEvent, item: Asset & { label: string }) {
 @media (hover: hover) {
   .asset-tile:not(:hover, :focus-within) .item-favorite[aria-pressed=false]:not([aria-expanded=true]) { opacity: 0; }
 }
-.load-more { width: 100%; margin-top: 12px; }
+.load-more { padding-top: 12px; text-align: center; color: var(--color-muted); font-size: 12px; }
 footer { justify-content: space-between; flex-wrap: wrap; color: var(--color-muted); font-size: 11px; }
 </style>

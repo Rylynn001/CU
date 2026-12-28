@@ -616,20 +616,21 @@ onUnmounted(() => {
               <div class="empty-orb" />
               <p class="empty-text">暂无项目，点击左侧 + 新建</p>
             </div>
-            <div
+            <button
               v-for="p in projects"
               :key="p.id"
+              type="button"
               class="project-card"
               @click="selectProject(p)"
             >
-              <div class="project-card-icon">
+              <span class="project-card-icon">
                 <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-              </div>
-              <div class="project-card-info">
+              </span>
+              <span class="project-card-info">
                 <span class="project-card-name">{{ p.name }}</span>
                 <span class="project-card-meta">{{ p.category_count }} 个分类</span>
-              </div>
-            </div>
+              </span>
+            </button>
           </div>
 
           <!-- 已选择项目：顶部 tab + 直接展示资产 -->
@@ -1029,6 +1030,8 @@ onUnmounted(() => {
 
 .project-card {
   display: flex;
+  text-align: left;
+  color: inherit;
   align-items: center;
   gap: 14px;
   padding: 20px;
@@ -1041,7 +1044,10 @@ onUnmounted(() => {
 .project-card:hover {
   border-color: rgba(var(--color-white-rgb), 0.24);
   background: rgba(var(--color-white-rgb), 0.06);
-  transform: translateY(-3px);
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .project-card-icon { transition: transform .24s; }
+  .project-card:is(:hover, :focus-visible) .project-card-icon { transform: scale(1.04); }
 }
 
 .project-card-icon {

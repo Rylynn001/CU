@@ -16,6 +16,7 @@ interface BaseRecord {
 // 图片页和视频页共用，结果区域（图片网格 / 视频播放器）通过 #result 插槽由父组件决定
 import { ref, onMounted, onUnmounted } from 'vue'
 import RecordCard from './RecordCard.vue'
+import AssetThumbnail from './AssetThumbnail.vue'
 
 const props = withDefaults(defineProps<{
   records: T[]
@@ -104,16 +105,22 @@ onUnmounted(() => {
               <span class="record-references-label">{{ referenceLabel }}</span>
               <div class="record-references-list">
                 <template v-if="rec.inputAssetUrls?.length">
-                  <button v-for="(asset, index) in rec.inputAssetUrls" :key="`asset-${index}`" type="button" class="record-reference-thumb" :aria-label="`查看${referenceLabel}${index + 1}`" @click="emit('preview-media', asset.url, asset.type)">
-                    <video v-if="asset.type === 'video'" :src="asset.url" muted preload="metadata" />
-                    <img v-else :src="asset.url" loading="lazy" />
+                  <AssetThumbnail
+                    v-for="(asset, index) in rec.inputAssetUrls" :key="`asset-${index}`"
+                    class="record-reference-thumb" compact :src="asset.url" :is-video="asset.type === 'video'"
+                    :label="`查看${referenceLabel}${index + 1}`"
+                    @open="asset.type === 'video' ? emit('preview-media', asset.url, asset.type) : emit('preview-image', asset.url)"
+                  >
                     <span>{{ asset.type === 'video' ? '视频' : '图片' }}{{ index + 1 }}</span>
-                  </button>
+                  </AssetThumbnail>
                 </template>
-                <button v-else v-for="(url, index) in rec.inputPreviews" :key="`preview-${index}`" type="button" class="record-reference-thumb" :aria-label="`查看${referenceLabel}${index + 1}`" @click="emit('preview-image', url)">
-                  <img :src="url" loading="lazy" />
+                <AssetThumbnail
+                  v-else v-for="(url, index) in rec.inputPreviews" :key="`preview-${index}`"
+                  class="record-reference-thumb" compact :src="url"
+                  :label="`查看${referenceLabel}${index + 1}`" @open="emit('preview-image', url)"
+                >
                   <span>图片{{ index + 1 }}</span>
-                </button>
+                </AssetThumbnail>
               </div>
             </div>
           </template>
