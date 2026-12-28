@@ -102,7 +102,7 @@ test('切换画布后，两个画布独立跟踪，失败提示保留原画布�
   monitor.stopCanvasTaskMonitor()
 })
 
-test('短暂查询失败或 Redis 任务过期继续跟踪，不重复提交生成', async () => {
+test('断网或任务服务暂时不可用时继续跟踪，不重复提交生成', async () => {
   const monitor = setup()
   const pending = node('图片')
   monitor.trackCanvasTasks(1, '画布1', [pending])
@@ -116,7 +116,7 @@ test('短暂查询失败或 Redis 任务过期继续跟踪，不重复提交生�
   })
   monitor.setFetch(async url => {
     assert.equal(url, '/api/api-proxy/task/task-图片')
-    return { ok: false, status: 404 }
+    return { ok: false, status: 503 }
   })
   await monitor.tick()
   await monitor.tick()
@@ -125,6 +125,70 @@ test('短暂查询失败或 Redis 任务过期继续跟踪，不重复提交生�
   await monitor.tick()
   assert.equal(monitor.messages.length, 1)
   monitor.stopCanvasTaskMonitor()
+})
+
+test('任务首次返回 404 就显示失败，旧画布状态不会恢复轮询，新任务仍可生成', async () => {
+  const monitor = setup()
+  const pending = node('图片')
+  monitor.boards.set(1, board(1, [pending]))
+  const requests = []
+  monitor.setFetch(async url => {
+    requests.push(url)
+    return { ok: false, status: 404 }
+  })
+  let received
+  monitor.subscribeCanvasTasks(value => { received = value.document.nodes[0].data.task })
+  await monitor.refreshCanvasTasks(1)
+  assert.equal(received.state, 'failed')
+  assert.match(received.error, /过期/)
+  await monitor.refreshCanvasTasks(1)
+  assert.equal(received.state, 'failed')
+  assert.deepEqual(requests, ['/api/api-proxy/task/task-图片'])
+  assert.equal(monitor.messages.length, 1)
+  assert.equal(monitor.messages[0][0], 'error')
+
+  pending.data.task.taskId = 'retry'
+  monitor.setFetch(async url => {
+    requests.push(url)
+    return { ok: true, json: async () => ({ status: 'processing' }) }
+  })
+  await monitor.refreshCanvasTasks(1)
+  assert.equal(received.state, 'pending')
+  assert.equal(requests.at(-1), '/api/api-proxy/task/retry')
+})
+
+test('同批任务有完成和过期时，重读画布仍保留过期错误', async () => {
+  const monitor = setup()
+  const expired = node('过期')
+  monitor.boards.set(1, board(1, [expired, node('完成')]))
+  monitor.setFetch(async url => {
+    if (url.endsWith('过期')) return { ok: false, status: 404 }
+    monitor.boards.set(1, board(1, [expired, node('完成', 'completed')]))
+    return { ok: true, json: async () => ({ status: 'completed' }) }
+  })
+  const result = await monitor.refreshCanvasTasks(1)
+  assert.deepEqual(result.document.nodes.map(n => n.data.task.state), ['failed', 'completed'])
+})
+
+test('没有执行编号的旧节点也接收本次任务的过期错误，不覆盖新任务', async () => {
+  const monitor = setup()
+  const pending = node('旧节点')
+  delete pending.data.executionId
+  const nodes = ref([structuredClone(pending)])
+  const { descriptor } = parse(readFileSync(new URL('../src/views/Canvas.vue', import.meta.url), 'utf8'))
+  const script = ts.createSourceFile('canvas.ts', descriptor.scriptSetup.content, ts.ScriptTarget.Latest, true)
+  const merge = script.statements.find(s => ts.isFunctionDeclaration(s) && s.name.text === 'mergeGenerationNodes')
+  const { mergeGenerationNodes } = execute('export ' + merge.getText(script), {
+    nodes, savedSnapshot: ref(''), restoreNode: n => n,
+  })
+  monitor.boards.set(1, board(1, [pending]))
+  monitor.setFetch(async () => ({ ok: false, status: 404 }))
+  monitor.subscribeCanvasTasks(value => mergeGenerationNodes(value.document.nodes))
+  await monitor.refreshCanvasTasks(1)
+  assert.equal(nodes.value[0].data.task.state, 'failed')
+  nodes.value[0].data.task = { taskId: 'retry', historyId: 20, state: 'pending' }
+  await monitor.refreshCanvasTasks(1)
+  assert.equal(nodes.value[0].data.task.state, 'pending')
 })
 
 test('尚未提交的依赖步骤也持续跟踪，但不会拿执行编号查询 Redis', async () => {

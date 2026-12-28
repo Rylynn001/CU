@@ -1031,6 +1031,9 @@ function mergeGenerationNodes(incoming: CanvasNode[], incomingEdges: CanvasEdge[
       if (serverNode.data.task?.state === 'completed' && local.data.editedImageExecutionId !== serverNode.data.executionId) {
         local.data.outputs = serverNode.data.outputs
       }
+    } else if (serverNode.data.task?.state === 'failed' && local.data.task?.state === 'pending' && serverNode.data.task.taskId === local.data.task.taskId) {
+      // 旧画布没有执行编号，只同步同一任务的失败状态。
+      local.data.task = serverNode.data.task
     }
   }
   const nodeIds = new Set(nodes.value.map(node => node.id))

@@ -1,5 +1,6 @@
 """助手和手动节点共用的画布生成入口。"""
-from api.generation import Txt2ImgRequest, Txt2VideoRequest, txt2img, txt2video
+from redis.exceptions import RedisError
+from api.generation import get_redis, Txt2ImgRequest, Txt2VideoRequest, txt2img, txt2video
 from repositories import canvas_repo
 from repositories.workflow_repo import WorkflowRepository
 from pathlib import PureWindowsPath
@@ -37,9 +38,17 @@ def refresh_tasks(executions, user_id):
                     task['error'] = rows[0]['message'] or '生成失败'
                 else:
                     task['stage'] = status
-                if task['status'] != execution['status']:
-                    WorkflowRepository.update_execution(execution['id'], status=task['status'], result=task,
-                        progress=100 if task['status'] == 'completed' else 0, error=task.get('error'))
+            # 历史结果优先。已入队的任务状态键消失时，与任务接口的 404 保持一致。
+            if task['status'] == 'running' and task.get('task_id'):
+                try:
+                    if not get_redis().exists(f"task:{task['task_id']}:status"):
+                        task.update(status='failed', error='任务已过期，请重新生成')
+                        task.pop('stage', None)
+                except RedisError:
+                    pass  # 暂时无法查询时保留运行状态，等待下次刷新。
+            if task['status'] != execution['status']:
+                WorkflowRepository.update_execution(execution['id'], status=task['status'], result=task,
+                    progress=100 if task['status'] == 'completed' else 0, error=task.get('error'))
         tasks.append(task)
     return tasks
 
