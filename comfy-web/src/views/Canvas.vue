@@ -2,6 +2,7 @@
 import { generationParameterFields, normalizeAspectRatioParameters } from '@/constants/aspectRatios'
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, watch, Teleport } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
+import { useMediaQuery } from '@vueuse/core'
 import { VueFlow, useVueFlow, getBezierPath, SelectionMode, type Connection, type ConnectionLineProps, type OnConnectStartParams, type ViewportTransform, type GraphEdge } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { MiniMap } from '@vue-flow/minimap'
@@ -30,6 +31,7 @@ import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/minimap/dist/style.css'
 
 const flow = useVueFlow('creative-canvas')
+const showToolLabels = useMediaQuery('(min-width: 641px) and (min-height: 541px) and (hover: hover) and (pointer: fine)')
 const router = useRouter()
 const { removeEdges } = flow
 const nodes = ref<CanvasNode[]>([])
@@ -1262,36 +1264,36 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
       <button type="button" class="chat-toggle" :aria-expanded="chatPanelOpen" @click="chatPanelOpen = !chatPanelOpen">
         <Sparkles :size="17" />与 AI 对话
       </button>
-      <div class="canvas-controls creation-tools" role="toolbar" aria-label="创作工具">
-        <ElTooltip content="文本节点" placement="right"><Button variant="ghost" size="icon" aria-label="文本节点" @click="addNode('remote-textNode')"><Type /></Button></ElTooltip>
-        <ElTooltip content="图片节点" placement="right"><Button variant="ghost" size="icon" aria-label="图片节点" @click="addNode('remote-imageGenerationNode')"><Image /></Button></ElTooltip>
-        <ElTooltip content="视频节点" placement="right"><Button variant="ghost" size="icon" aria-label="视频节点" @click="addNode('remote-videoGenerationNode')"><Video /></Button></ElTooltip>
-        <ElTooltip content="资产管理" placement="right"><Button variant="ghost" size="icon" aria-label="画布资产栏" :aria-pressed="assetPanelOpen" @click="assetPanelOpen ? closeAssetLibrary() : openAssetLibrary()"><ShoppingBag /></Button></ElTooltip>
-        <ElTooltip content="添加节点" placement="right">
+      <div class="canvas-controls creation-tools" :class="{ 'with-labels': showToolLabels }" role="toolbar" aria-label="创作工具">
+        <ElTooltip content="文本节点" placement="right" :disabled="showToolLabels"><Button variant="ghost" size="icon" aria-label="文本节点" @click="addNode('remote-textNode')"><Type /></Button></ElTooltip>
+        <ElTooltip content="图片节点" placement="right" :disabled="showToolLabels"><Button variant="ghost" size="icon" aria-label="图片节点" @click="addNode('remote-imageGenerationNode')"><Image /></Button></ElTooltip>
+        <ElTooltip content="视频节点" placement="right" :disabled="showToolLabels"><Button variant="ghost" size="icon" aria-label="视频节点" @click="addNode('remote-videoGenerationNode')"><Video /></Button></ElTooltip>
+        <ElTooltip content="资产管理" placement="right" :disabled="showToolLabels"><Button variant="ghost" size="icon" aria-label="画布资产栏" data-label="资产管理" :aria-pressed="assetPanelOpen" @click="assetPanelOpen ? closeAssetLibrary() : openAssetLibrary()"><ShoppingBag /></Button></ElTooltip>
+        <ElTooltip content="添加节点" placement="right" :disabled="showToolLabels">
           <Button class="add-tool" size="icon" aria-label="添加节点" @click="openCenterNodeMenu"><Plus /></Button>
         </ElTooltip>
-        <ElTooltip :content="handMode ? '切换到选择工具' : '切换到抓手工具'" placement="right">
-          <Button variant="ghost" size="icon" aria-label="抓手工具" :aria-pressed="handMode" @click="handMode = !handMode"><component :is="handMode ? Hand : MousePointer2" /></Button>
+        <ElTooltip :content="handMode ? '切换到选择工具' : '切换到抓手工具'" placement="right" :disabled="showToolLabels">
+          <Button variant="ghost" size="icon" aria-label="抓手工具" :data-label="handMode ? '选择工具' : '抓手工具'" :aria-pressed="handMode" @click="handMode = !handMode"><component :is="handMode ? Hand : MousePointer2" /></Button>
         </ElTooltip>
         <span class="divider" />
-        <ElTooltip content="素材库" placement="right">
+        <ElTooltip content="素材库" placement="right" :disabled="showToolLabels">
           <Button variant="ghost" size="icon" aria-label="素材库" :aria-pressed="assetPanelOpen" @click="assetPanelOpen ? closeAssetLibrary() : openAssetLibrary()"><Folders /></Button>
         </ElTooltip>
-        <ElTooltip content="上传素材" placement="right">
+        <ElTooltip content="上传素材" placement="right" :disabled="showToolLabels">
           <Button variant="ghost" size="icon" aria-label="上传素材" :disabled="uploadBusy" @click="openUpload()"><Upload /></Button>
         </ElTooltip>
         <span class="divider" />
-        <ElTooltip content="整理画布" placement="right">
+        <ElTooltip content="整理画布" placement="right" :disabled="showToolLabels">
           <Button variant="ghost" size="icon" aria-label="整理画布" :disabled="!nodeCount" @click="arrangeNodes"><Network /></Button>
         </ElTooltip>
-        <ElTooltip v-if="arrangeSnapshot" content="撤销整理" placement="right">
+        <ElTooltip v-if="arrangeSnapshot" content="撤销整理" placement="right" :disabled="showToolLabels">
           <Button variant="ghost" size="icon" aria-label="撤销整理" @click="undoArrange"><Undo2 /></Button>
         </ElTooltip>
-        <ElTooltip content="网格吸附" placement="right">
+        <ElTooltip content="网格吸附" placement="right" :disabled="showToolLabels">
           <Button variant="ghost" size="icon" aria-label="网格吸附" :aria-pressed="snapEnabled" @click="snapEnabled = !snapEnabled"><Magnet /></Button>
         </ElTooltip>
-        <ElTooltip :content="showEdges ? '隐藏连线' : '显示连线'" placement="right">
-          <Button variant="ghost" size="icon" aria-label="显示连线" :aria-pressed="showEdges" @click="showEdges = !showEdges"><Workflow /></Button>
+        <ElTooltip :content="showEdges ? '隐藏连线' : '显示连线'" placement="right" :disabled="showToolLabels">
+          <Button variant="ghost" size="icon" aria-label="显示连线" :data-label="showEdges ? '隐藏连线' : '显示连线'" :aria-pressed="showEdges" @click="showEdges = !showEdges"><Workflow /></Button>
         </ElTooltip>
       </div>
       <footer class="canvas-status">{{ nodeCount }} 个节点 · {{ edges.length }} 条连线</footer>
@@ -1519,6 +1521,52 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
 .creation-tools :deep(button) { width: 34px; height: 34px; color: #ddd; }
 .creation-tools :deep(.add-tool) { margin-top: 3px; background: transparent; color: #ddd; }
 .creation-tools :deep(.add-tool:hover) { background: var(--color-border); }
+.creation-tools.with-labels { backdrop-filter: none; background: transparent; }
+.with-labels::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--color-gray-medium);
+}
+.with-labels::before {
+  content: '';
+  position: absolute;
+  z-index: -2;
+  inset: -24px auto -24px -12px;
+  width: 216px;
+  background: rgba(var(--color-black-rgb), .92);
+  backdrop-filter: blur(10px);
+  mask-image: linear-gradient(to right, black 120px, transparent),
+    linear-gradient(to bottom, transparent, black 32px, black calc(100% - 32px), transparent);
+  mask-composite: intersect;
+}
+.with-labels :deep(button) { position: relative; }
+.with-labels :deep(button)::after {
+  content: attr(aria-label);
+  position: absolute;
+  left: calc(100% + 20px);
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--color-muted);
+}
+.with-labels :deep(button[data-label])::after { content: attr(data-label); }
+.with-labels :deep(button:disabled)::after { color: var(--color-faint); }
+.with-labels :deep(button:is(:hover, :focus-visible))::after { color: var(--color-white); }
+.with-labels::before, .with-labels :deep(button)::after {
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-16px);
+  transition: opacity .18s ease-out, transform .18s ease-out, color .12s;
+}
+.with-labels:is(:hover, :has(:focus-visible))::before,
+.with-labels:is(:hover, :has(:focus-visible)) :deep(button)::after {
+  opacity: 1;
+  transform: translateX(0);
+  transition-duration: .25s, .25s, .12s;
+}
 .view-tools { left: 12px; bottom: 12px; right: auto; gap: 2px; padding: 3px; border-radius: 11px; background: rgba(25,25,26,.94); }
 .view-tools :deep(button) { width: 30px; height: 30px; }
 .view-tools :deep(.zoom-pct-btn) { width: 48px; font-size: 11px; color: #8deaff; }
