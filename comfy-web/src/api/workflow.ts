@@ -65,8 +65,8 @@ export interface ContextUsage {
 
 export type WorkflowTrace =
   | { type: 'skill_call'; skill_id: string | null; status: 'loaded' | 'skipped'; instruction_chars: number; message: string }
-  | { type: 'model_request'; round: number; model: string; message_count: number; tools: string[] }
-  | { type: 'model_response'; round?: number; model: string; status: 'received' | 'empty' | 'error'; elapsed_ms?: number; choice_count: number; finish_reason?: string | null; content_type?: string; content_chars?: number | null; tool_call_count?: number | null; reasoning_content_chars?: number | null; reasoning_content?: string | null }
+  | { type: 'model_request'; round: number; model: string; stage?: string; message_count: number; tools: string[] }
+  | { type: 'model_response'; round?: number; model: string; status: 'received' | 'empty' | 'error' | 'invalid'; analysis_summary?: string | null; elapsed_ms?: number; choice_count: number; finish_reason?: string | null; content_type?: string; content_chars?: number | null; tool_call_count?: number | null; reasoning_content_chars?: number | null; reasoning_content?: string | null }
   | { type: 'tool_call'; round: number; call_id: string; name: string; input: unknown }
   | { type: 'tool_result'; round: number; call_id: string; name: string; output: Record<string, unknown> }
 
@@ -192,6 +192,7 @@ export async function sendWorkflowMessageStream(
   onUsage?: (usage: ContextUsage) => void,
   onCanvasChange?: (canvasId: number) => void,
   signal?: AbortSignal,
+  onAnalysis?: (preview: { round: number; text: string }) => void,
 ): Promise<WorkflowMessageResponse> {
   // 前端只负责发送聊天请求并解析 SSE；生成任务本身由后端工作流和后台调度器执行。
   const res = await authFetch('/api/api-proxy/workflow/chat/stream', {
@@ -225,6 +226,7 @@ export async function sendWorkflowMessageStream(
       if (typeof payload?.text === 'string' && payload.text) onDelta(payload.text)
     }
     else if (event === 'trace') onTrace?.(payload as WorkflowTrace)
+    else if (event === 'analysis') onAnalysis?.(payload)
     else if (event === 'usage') onUsage?.(payload as ContextUsage)
     else if (event === 'canvas_changed') onCanvasChange?.(payload.canvas_id)
     else if (event === 'done') result = payload as WorkflowMessageResponse

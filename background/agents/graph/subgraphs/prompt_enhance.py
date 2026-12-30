@@ -11,7 +11,7 @@ from langgraph.graph import StateGraph, END
 from ..states import PromptEnhanceState
 from ..utils.prompt_validation import PromptEnhancementResult
 from ...services.seedance_tool import SeedancePromptTool
-from ..utils.tracing import model_response_trace
+from ..utils.tracing import model_response_trace, request_with_summary
 
 logger = logging.getLogger(__name__)
 
@@ -101,17 +101,12 @@ async def llm_enhance_node(state: Dict[str, Any], llm_client=None, model_name: O
 
     # 只对“模型输出不合格”纠正一次；网络或供应商故障不在这里重复发送。
     # 第二次仍不合格时返回错误，由主图保存草稿，绝不把问题句提交到生成接口。
+    model = model_name or 'gpt-4o-mini'
     for attempt in range(2):
         try:
             if attempt and on_retry:
-                await on_retry()
-            response = await llm_client.chat.completions.create(
-                model=model_name or "gpt-4o-mini",
-                messages=messages,
-                response_format={"type": "json_object"},
-            )
-            if on_event:
-                await on_event('trace', model_response_trace(response, model_name or 'gpt-4o-mini', model_round))
+                model_round = await on_retry()
+            response = await request_with_summary(llm_client, model, messages, on_event, model_round)
             if on_usage:
                 await on_usage(response)
         except Exception:
@@ -120,8 +115,12 @@ async def llm_enhance_node(state: Dict[str, Any], llm_client=None, model_name: O
         raw_content = None
         try:
             raw_content = response.choices[0].message.content
-            parsed = PromptEnhancementResult.model_validate(json.loads(raw_content))
+            content = json.loads(raw_content)
+            summary = content.pop('analysis_summary', None) if isinstance(content, dict) else None
+            parsed = PromptEnhancementResult.model_validate(content)
         except (ValueError, TypeError, AttributeError, IndexError) as error:
+            if on_event:
+                await on_event('trace', model_response_trace(response, model, model_round, status='invalid'))
             logger.warning("提示词输出校验未通过 attempt=%d error=%s", attempt + 1, error)
             if attempt:
                 return {"error": "模型两次未返回合格的最终提示词，已停止生成"}
@@ -135,6 +134,8 @@ async def llm_enhance_node(state: Dict[str, Any], llm_client=None, model_name: O
                 )},
             ])
             continue
+        if on_event:
+            await on_event('trace', model_response_trace(response, model, model_round, summary=summary))
         if parsed.status == "needs_clarification":
             logger.info("提示词优化需要补充信息 type=%s", parsed.clarification_type)
             return {"clarification": parsed.model_dump(exclude_none=True)}

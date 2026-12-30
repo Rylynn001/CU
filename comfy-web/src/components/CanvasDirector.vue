@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElButton, ElOption, ElSelect, ElMessage } from 'element-plus'
-import { ArrowUp, Play, Sparkles, X } from '@lucide/vue'
+import { ElButton, ElMessage } from 'element-plus'
+import { CarFront, Coffee, Dog, Headphones, Mountain, Play, Rocket, Sparkles, Swords, TrainFront, X } from '@lucide/vue'
+import { PromptInputSubmit } from '@/components/ai-elements/prompt-input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { authFetch } from '../api/apiService'
 import { getLanguageModels, type LanguageModel } from '../api/workflow'
+import { generateUUID } from '../utils/uuid'
 import type { CanvasReference } from '../services/canvasGraph'
 import MediaReferenceInput from './mediaReferenceInput.vue'
 
@@ -12,11 +15,47 @@ const emit = defineEmits<{ close: []; captures: [files: File[]] }>()
 const frame = ref<HTMLIFrameElement>()
 const transcript = ref<HTMLElement>()
 const prompt = ref('')
+const sceneExamples = [
+  {
+    icon: Dog, title: '街边遛狗', shot: '侧面跟拍，人和小狗并肩走', seconds: 8,
+    prompt: '搭建一条有店铺、条纹遮阳棚、树和长椅的街道。一个穿橙色外套的人牵着小狗沿人行道走，牵引绳连接手和项圈并自然下垂。阳光柔和，低多边形风格，侧面跟拍，人和狗全程入画。',
+  },
+  {
+    icon: Coffee, title: '咖啡馆重逢', shot: '双人对话，过肩正反打', seconds: 10,
+    prompt: '午后的咖啡馆里，两位老友隔着窗边小圆桌相对而坐，一人放下杯子，另一人微笑点头。先用双人中景交代位置，再切两个过肩镜头，保持视线衔接，机位不要越轴。',
+  },
+  {
+    icon: CarFront, title: '霓虹夜驾', shot: '低机位追车，从车尾移到车侧', seconds: 8,
+    prompt: '一辆银色跑车驶过夜晚的城市高架，蓝紫色灯带沿护栏延伸，路面微微反光。相机从车尾左后方贴近路面跟拍，逐渐加速到车身左侧，车轮随车速转动。',
+  },
+  {
+    icon: Mountain, title: '雪山日出', shot: '越过山脊，俯瞰整片山谷', seconds: 12,
+    prompt: '搭建层层雪峰、松林和一座山间木屋，朝阳照亮远处的山尖。镜头贴着积雪缓慢上升，越过近处山脊后向下俯拍，让木屋、河流和整片山谷依次进入画面。',
+  },
+  {
+    icon: Headphones, title: '耳机广告', shot: '半圈环绕，从耳罩特写拉远', seconds: 6,
+    prompt: '在深灰色摄影棚里，一副米白色头戴耳机立在圆形展台上。用柔和侧光区分皮革耳垫和金属支架。镜头从耳罩特写开始，绕展台半圈并拉远，最后停在完整产品的正面。',
+  },
+  {
+    icon: Swords, title: '竹林对决', shot: '横移穿过竹林，切近景交锋', seconds: 8,
+    prompt: '清晨薄雾中的竹林空地上，两名剑客一黑一白，相距三米。镜头从前景竹子后横移，露出两人的对峙全景。白衣剑客踏步出剑，黑衣剑客抬剑格挡，切到双剑相交的近景。',
+  },
+  {
+    icon: TrainFront, title: '站台送别', shot: '隔窗跟拍，让送行人渐渐远去', seconds: 10,
+    prompt: '黄昏的火车站台有长椅、时钟和暖黄色路灯。一个背红色书包的人站在安全线后挥手。相机固定在缓慢驶离的列车内，透过窗框向后看，站台立柱依次掠过，挥手的人逐渐远去。',
+  },
+  {
+    icon: Rocket, title: '火箭升空', shot: '从发射台仰拍，跟随火箭上升', seconds: 9,
+    prompt: '在海边发射场搭建白色火箭、红色发射塔和支撑架。先用低机位广角交代发射台，点火后喷口亮起，烟团向两侧扩散。火箭垂直加速升空，镜头向上摇，始终让火箭保持在画面中央。',
+  },
+]
 const models = ref<LanguageModel[]>([])
 const modelId = ref<number>()
 const modelError = ref('')
 const ready = ref(false)
 const busy = ref(false)
+const progress = ref('')
+const review = ref(true)
 const hasPreview = ref(false)
 const error = ref('')
 const messages = ref<{ role: 'user' | 'assistant'; text: string }[]>([])
@@ -35,7 +74,7 @@ function command(action: string, options: Record<string, unknown> = {}) {
     const timer = setTimeout(() => {
       pending.delete(id)
       reject(new Error('导演台未响应，请重新打开节点'))
-    }, 6000)
+    }, 20000)
     pending.set(id, {
       resolve: data => { clearTimeout(timer); resolve(data) },
       reject: error => { clearTimeout(timer); reject(error) },
@@ -47,7 +86,11 @@ function command(action: string, options: Record<string, unknown> = {}) {
 async function handleMessage(event: MessageEvent) {
   if (event.source !== frame.value?.contentWindow || event.origin !== window.location.origin) return
   const { type, payload } = event.data ?? {}
-  if (type === 'storyai:director-desk-ready') ready.value = true
+  if (type === 'storyai:director-desk-ready') {
+    ready.value = true
+    const scene = await readScene().catch(() => undefined)
+    hasPreview.value = !!scene?.cameras.some(c => c.id === scene.active_camera_id && c.keyframes?.length)
+  }
   if (type === 'storyai:director-desk-close') emit('close')
   if (type === 'storyai:canvas-director-response') {
     const request = pending.get(payload?.id)
@@ -82,6 +125,13 @@ async function scrollTranscript() {
   if (transcript.value) transcript.value.scrollTop = transcript.value.scrollHeight
 }
 
+type SceneState = { revision: string; active_camera_id?: string; cameras: { id: string; keyframes?: unknown[] }[] }
+type SceneResult = { reply: string; operations: { action: string }[] }
+
+function readScene() {
+  return command('scene_read') as Promise<SceneState>
+}
+
 async function submit() {
   const text = prompt.value.trim()
   if (!text || busy.value || !modelId.value || !ready.value) return
@@ -94,25 +144,94 @@ async function submit() {
   }
   if (Object.keys(assetMentions).length > 10) { error.value = '每条消息最多引用 10 个素材'; return }
   busy.value = true
+  progress.value = '正在搭建场景…'
   controller = new AbortController()
   const signal = controller.signal
+  const requestId = generateUUID()
+  let stage = '读取场景'
   messages.value.push({ role: 'user', text })
   prompt.value = ''
   void scrollTranscript()
-  try {
-    const context = await command('read') as { revision: string }
+
+  function reportFailure(err: unknown) {
+    if (!stage) return
+    const message = (err instanceof Error ? err.message : String(err)).replaceAll(text, '[已隐藏]').slice(0, 500)
+    console.error('导演台失败', { requestId, stage, message })
+    void authFetch('/api/api-proxy/workflow/director/scene/error', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ request_id: requestId, canvas_id: props.canvasId, stage, error: message }),
+    }).catch(() => {}) // 日志上报失败不影响原有错误提示
+  }
+
+  async function generate(context: SceneState, previews?: string[]): Promise<SceneResult> {
+    stage = '请求模型'
     const response = await authFetch('/api/api-proxy/workflow/director/scene', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
-      body: JSON.stringify({ canvas_id: props.canvasId, model_id: modelId.value, message: text, context, asset_mentions: assetMentions }),
+      body: JSON.stringify({ request_id: requestId, canvas_id: props.canvasId, model_id: modelId.value, message: text, context, asset_mentions: assetMentions, previews }),
     })
     const result = await response.json()
-    if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : '场景生成失败，请重试')
-    if (signal.aborted) return
-    if (result.operations.length) await command('apply', { revision: context.revision, operations: result.operations })
-    if (result.operations.some((op: { action: string; keyframes?: unknown[] }) => op.action === 'camera' && op.keyframes?.length)) hasPreview.value = true
-    messages.value.push({ role: 'assistant', text: result.reply })
+    if (!response.ok) {
+      const issue = response.status === 422 && Array.isArray(result.detail) && result.detail[0]
+      if (issue) reportFailure(`422 ${issue.loc?.join('.')} ${issue.type}`)
+      else console.error('导演台请求失败', { requestId, status: response.status })
+      stage = '' // 后端已记录，避免重复上报
+      throw new Error(typeof result.detail === 'string' ? result.detail : '场景生成失败，请重试')
+    }
+    return result
+  }
+
+  async function apply(revision: string, result: SceneResult) {
+    signal.throwIfAborted()
+    const receipt = await command('scene_control', { revision, operations: result.operations }) as { revision: string; animated: boolean }
+    hasPreview.value = receipt.animated
+    return receipt.revision
+  }
+
+  try {
+    const context = await readScene()
+    let result = await generate(context)
+    stage = '应用场景'
+    let revision = context.revision
+    const hasScript = () => result.operations.some(op => op.action === 'scene_write' || op.action === 'scene_edit')
+    if (result.operations.length) {
+      try {
+        revision = await apply(revision, result)
+      } catch (err) {
+        if (!hasScript() || signal.aborted || (await readScene()).revision !== revision) throw err
+        progress.value = '正在修正脚本错误…'
+        const failed = { ...context, failed_operations: result.operations, runtime_error: String(err) }
+        result = await generate(failed)
+        stage = '应用修正'
+        if (!result.operations.length) throw err
+        revision = await apply(revision, result)
+      }
+    }
+    let reply = result.reply
+    if (review.value && hasScript()) {
+      progress.value = '正在检查相机画面…'
+      try {
+        stage = '相机截图'
+        const previews = await command('scene_capture', { revision }) as string[]
+        stage = '复查场景'
+        const current = await readScene()
+        if (current.revision !== revision) throw new Error('场景已改变')
+        const correction = await generate(current, previews)
+        stage = '应用复查结果'
+        if (correction.operations.length) {
+          if (correction.operations.some(op => op.action === 'place' || op.action === 'scene_write')) throw new Error('复查返回了重复搭建指令')
+          await apply(revision, correction)
+        }
+        reply += '\n' + correction.reply
+      } catch (err) {
+        if (signal.aborted) return
+        reportFailure(err)
+        reply += '\n已保留生成结果。复查未完成，' + (err instanceof Error ? err.message : '请检查模型是否支持图片。')
+      }
+    }
+    messages.value.push({ role: 'assistant', text: reply })
   } catch (err) {
     if (signal.aborted) return
+    reportFailure(err)
     messages.value.pop()
     prompt.value = text
     error.value = err instanceof Error ? err.message : '场景生成失败，请重试'
@@ -156,30 +275,39 @@ onBeforeUnmount(() => {
           <Sparkles :size="17" aria-hidden="true" />
           <h2 id="director-assistant-title">AI 场景助手</h2>
           <ElButton v-if="hasPreview" text size="small" :disabled="busy" @click="playPreview"><Play :size="14" aria-hidden="true" /> 播放预演</ElButton>
-          <ElButton text aria-label="返回画布" title="返回画布" @click="emit('close')"><X :size="18" /></ElButton>
+          <button type="button" class="assistant-close" aria-label="返回画布" title="返回画布" @click="emit('close')"><X :size="15" /></button>
         </header>
         <div ref="transcript" class="assistant-transcript" role="log" aria-live="polite">
           <div v-if="!messages.length" class="assistant-suggestion">
-            <span>试试这个场景</span>
-            <button type="button" @click="prompt = '搭一个傍晚的街角餐厅。用内置人偶预演 28 秒一镜到底：男主在轿车旁起身，走过迎面行人和排队顾客，穿过餐厅入口，在靠窗桌边坐定。给男主、三组行人和相机写入时间轴。相机从车旁跟拍，进门后绕到左前方以半身中景结束。'">
-              预演男主穿过街口到餐厅入座
-            </button>
+            <h3>试试这些场景</h3>
+            <div class="scene-examples">
+              <button v-for="scene in sceneExamples" :key="scene.title" type="button"
+                @click="prompt = `预演一个 ${scene.seconds} 秒的场景。${scene.prompt}`">
+                <component :is="scene.icon" :size="17" aria-hidden="true" />
+                <span>{{ scene.title }}<small>{{ scene.shot }}</small></span>
+                <small>{{ scene.seconds }} 秒</small>
+              </button>
+            </div>
           </div>
           <p v-for="(message, index) in messages" :key="index" class="assistant-message" :class="message.role">{{ message.text }}</p>
-          <p v-if="busy" class="assistant-progress" role="status">正在安排场景…</p>
+          <p v-if="busy" class="assistant-progress" role="status">{{ progress }}</p>
         </div>
         <form class="assistant-composer" @submit.prevent="submit">
+          <label class="assistant-progress"><input v-model="review" type="checkbox" :disabled="busy" /> 将预览图发给所选模型复查一次</label>
           <p v-if="error" class="assistant-error" role="alert">{{ error }}</p>
           <div v-if="modelError" class="assistant-error" role="status">{{ modelError }} <ElButton text size="small" @click="loadModels">刷新</ElButton></div>
-          <MediaReferenceInput v-model="prompt" :items="references" :rows="4" :show-references="false" :disabled="busy"
+          <MediaReferenceInput v-model="prompt" :items="references" :show-references="false" :disabled="busy"
             placeholder="描述布景或机位，输入 @ 引用画布素材" @keydown="onKeydown" />
-          <div class="assistant-toolbar">
-            <ElSelect v-model="modelId" aria-label="场景生成模型" size="small" :teleported="false" :disabled="busy || !models.length" placeholder="选择语言模型">
-              <ElOption v-for="model in models" :key="model.id" :value="model.id" :label="model.name" />
-            </ElSelect>
-            <ElButton type="primary" native-type="submit" :loading="busy" :disabled="!ready || !modelId || !prompt.trim()" aria-label="生成场景" title="生成场景">
-              <ArrowUp :size="16" aria-hidden="true" />
-            </ElButton>
+          <div class="ai-elements assistant-toolbar">
+            <Select v-model="modelId" :disabled="busy || !models.length">
+              <SelectTrigger class="min-w-0 max-w-40 border-0 bg-transparent shadow-none" aria-label="场景生成模型">
+                <SelectValue class="truncate" placeholder="选择语言模型" />
+              </SelectTrigger>
+              <SelectContent class="ai-elements z-[10000]">
+                <SelectItem v-for="model in models" :key="model.id" :value="model.id">{{ model.name }}</SelectItem>
+              </SelectContent>
+            </Select>
+            <PromptInputSubmit :status="busy ? 'submitted' : 'ready'" :disabled="busy || !ready || !modelId || !prompt.trim()" aria-label="生成场景" title="生成场景" />
           </div>
         </form>
       </aside>
@@ -190,25 +318,37 @@ onBeforeUnmount(() => {
 <style scoped>
 .director-workspace { position: fixed; inset: 0; z-index: 9999; display: grid; grid-template-columns: minmax(0, 1fr) minmax(290px, 24%); background: var(--color-bg); }
 .director-viewport { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; border: 0; }
-.director-assistant { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--color-surface-base); border-left: 1px solid var(--color-border); color: var(--color-text); }
-.assistant-header { display: flex; align-items: center; gap: 9px; min-height: 52px; padding: 0 12px 0 15px; border-bottom: 1px solid var(--color-border); }
-.assistant-header h2 { flex: 1; margin: 0; font-size: 14px; font-weight: 650; }
-.assistant-transcript { overflow: auto; padding: 18px 14px; display: flex; flex-direction: column; gap: 13px; }
-.assistant-suggestion { display: grid; gap: 8px; color: var(--color-muted); font-size: 12px; }
-.assistant-suggestion button { padding: 9px; border: 1px solid var(--color-border); border-radius: 6px; color: var(--color-text); text-align: left; cursor: pointer; }
-.assistant-suggestion button:hover { background: var(--color-surface-soft); }
-.assistant-message { max-width: 92%; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; }
-.assistant-message.user { align-self: flex-end; padding: 8px 10px; border-radius: 6px; background: var(--color-surface-soft); }
+.director-assistant { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--color-gray-deep); color: var(--color-text); }
+.assistant-header { display: flex; align-items: center; gap: 8px; min-height: 57px; padding: 0 16px; border-bottom: 1px solid var(--color-border); }
+.assistant-header h2 { flex: 1; font-size: 13px; font-weight: 500; }
+.assistant-close { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-sm); color: var(--color-muted); cursor: pointer; }
+.assistant-close:hover { background: var(--color-gray-light); color: var(--color-text); }
+.assistant-transcript { overflow: auto; padding: 20px 18px; display: flex; flex-direction: column; gap: 20px; }
+.assistant-suggestion { margin: auto 0; }
+.assistant-suggestion h3 { margin-bottom: 18px; text-align: center; font-size: 20px; font-weight: 500; }
+.scene-examples { display: grid; gap: 1px; border-radius: var(--radius-lg); overflow: hidden; background: var(--color-gray-light); }
+.scene-examples button { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: clamp(6px, 5vh - 31px, 12px) 14px; background: var(--color-gray-medium); color: var(--color-text); text-align: left; font-size: 13px; cursor: pointer; }
+.scene-examples button:hover, .scene-examples button:focus-visible { background: var(--color-gray-pale); outline-offset: -2px; }
+.scene-examples small { font-size: 11px; color: var(--color-muted); }
+.scene-examples span small { display: block; margin-top: 3px; }
+.assistant-message { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.6; }
+.assistant-message.user { align-self: flex-end; max-width: 88%; padding: 10px 13px; border-radius: var(--radius-md) var(--radius-md) 4px var(--radius-md); background: var(--color-gray-pale); }
 .assistant-progress { font-size: 12px; color: var(--color-muted); }
-.assistant-composer { display: grid; gap: 8px; padding: 12px; border-top: 1px solid var(--color-border); }
-.assistant-toolbar { display: flex; align-items: center; gap: 8px; }
-.assistant-toolbar .el-select { min-width: 0; flex: 1; }
-.assistant-error { color: rgb(var(--color-danger-rgb)); font-size: 12px; overflow-wrap: anywhere; }
+.assistant-composer { display: grid; gap: 8px; padding: 10px 12px 12px; accent-color: var(--color-white); }
+.assistant-composer :deep(.mention-textarea) { background: var(--color-gray-deep); }
+.assistant-composer :deep(.el-textarea__inner) { background: transparent !important; padding: 12px 14px; font-size: 13px; }
+.assistant-composer :deep(.el-textarea__inner:focus) { border-color: var(--color-border-strong) !important; }
+.assistant-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px; color: var(--color-muted); }
+.assistant-error { color: var(--color-danger); font-size: 12px; overflow-wrap: anywhere; }
 @media (max-width: 850px) {
   .director-workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(230px, 38%); }
-  .director-assistant { border-left: 0; border-top: 1px solid var(--color-border); }
+  .assistant-transcript { padding: 8px 14px; gap: 10px; }
+  .assistant-suggestion h3 { display: none; }
+  .scene-examples { grid-template-columns: repeat(2, 1fr); border-radius: var(--radius-md); }
+  .scene-examples button { padding: 5px 10px; gap: 6px; }
+  .scene-examples span small { display: none; }
   .assistant-header { min-height: 40px; }
   .assistant-composer { padding: 8px 12px; }
-  .assistant-composer :deep(textarea) { height: 54px; }
+  .assistant-composer :deep(textarea) { height: 54px; padding-block: 6px; }
 }
 </style>

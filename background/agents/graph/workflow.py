@@ -64,19 +64,20 @@ def create_conversation_workflow(
                 'used_tokens': None, 'input_tokens': None, 'output_tokens': None,
             })
 
-    async def report_model_request(state):
+    async def report_model_request(state, stage='提示词优化'):
         nonlocal model_round
         model_round += 1
         if on_event:
             await on_event("trace", {
-                "type": "model_request", "round": model_round,
+                "type": "model_request", "round": model_round, "stage": stage,
                 "model": model_name or "gpt-4o-mini",
                 "message_count": len(state.get("messages", [])), "tools": [],
             })
+        return model_round
 
     async def _direct_execute(state):
         if state.get("intent") == "chat":
-            await report_model_request(state)
+            await report_model_request(state, '回答要点')
         return await direct_execute_node(
             state, llm_client=llm_client, model_name=model_name,
             on_usage=report_model_usage, on_event=on_event, model_round=model_round,
@@ -97,7 +98,7 @@ def create_conversation_workflow(
         return result
 
     async def _intent(state):
-        await report_model_request(state)
+        await report_model_request(state, '需求识别')
         return await intent_recognition_node(
             state, llm_client=llm_client, model_name=model_name,
             on_usage=report_model_usage, on_event=on_event, model_round=model_round,
@@ -174,13 +175,13 @@ def create_conversation_workflow(
                     "instruction": None,
                 }
                 if llm_client is not None:
-                    await report_model_request(state)
+                    await report_model_request(state, step['label'])
                 step_skill_instruction = instruction_for(step.get("media_type", "image"))
                 if step_skill_instruction:
                     sub_result = await llm_enhance_node(
                         {**sub_input, 'instruction': step_skill_instruction},
                         llm_client=llm_client, model_name=model_name, on_usage=report_model_usage,
-                        on_retry=lambda: report_model_request(state),
+                        on_retry=lambda: report_model_request(state, step['label']),
                         on_event=on_event, model_round=model_round,
                     )
                 else:

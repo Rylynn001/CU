@@ -31,7 +31,7 @@ import {
 const props = defineProps<{ modelValue: boolean; canvasId?: number; prepareCanvas: (name?: string) => Promise<number | void>; references?: CanvasReference[]; boards?: CanvasSummary[]; homeMode?: boolean; homeLoading?: boolean; homeError?: string; renameCanvas?: (id: number, name: string) => Promise<void>; deleteCanvas?: (id: number) => Promise<void>; createCanvas?: (name: string) => Promise<void> }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; 'canvas-changed': [number]; 'busy-change': [boolean]; 'select-canvas': [number | undefined]; 'open-canvas': [number]; 'create-canvas': []; 'apply-prompt': [target: PromptOptimizationTarget, prompt: string]; 'assets-request': [] }>()
 
-type ChatMessage = ConversationMessage & { steps?: string[]; failed?: boolean; stopped?: boolean; optimizedPrompt?: string }
+type ChatMessage = ConversationMessage & { steps?: string[]; failed?: boolean; stopped?: boolean; optimizedPrompt?: string; analysis?: { round: number; text: string } }
 
 const isProcessing = ref(false)
 const canStop = ref(false)
@@ -470,6 +470,10 @@ const handleSubmit = async (data: ChatSubmitData, confirmedOptions?: WorkflowMes
       (usage) => { agentMessage.context_usage = usage },
       (canvasId) => emit('canvas-changed', canvasId),
       controller.signal,
+      (preview) => {
+        agentMessage.analysis = preview
+        nextTick(scrollToBottom)
+      },
     )
     canStop.value = false
     agentMessage.context_usage = response.context_usage ?? agentMessage.context_usage
@@ -626,6 +630,7 @@ defineExpose({ startPromptOptimization, openCreateCanvasDialog, openCanvasDialog
             <AiExecutionTrace
               v-if="item.message.role === 'agent' && (item.message.events?.length || item.message.steps?.length || (isProcessing && item.index === messages.length - 1))"
               :events="item.message.events"
+              :analysis="item.message.analysis"
               :steps="item.message.steps"
               :processing="isProcessing && item.index === messages.length - 1"
               :failed="item.message.failed"

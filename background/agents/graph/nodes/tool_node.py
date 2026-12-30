@@ -1,6 +1,9 @@
 """准备生成请求，或把普通对话交给语言模型。"""
+import json
 import time
 import logging
+
+from ..utils.tracing import public_summary, request_with_summary
 
 logger = logging.getLogger(__name__)
 
@@ -94,24 +97,35 @@ async def direct_execute_node(state, llm_client=None, model_name=None, on_usage=
                 '聊天接口目前不能创建或运行这个组件。用户要求深度转换时，必须说明需要在画布中连接视频到深度图组件并运行；'
                 '不得把深度转换写成视频提示词，也不得声称已经完成。'
             )})
+            messages.append({'role': 'system', 'content': (
+                '只返回 JSON 对象，reply 字段填写完整回答字符串，保留用户要求的格式和换行。'
+            )})
             started_at = time.perf_counter()
             response = None
             diagnostics = None
             response_event_sent = False
             try:
-                response = await llm_client.chat.completions.create(
-                    model=model_name or 'gpt-4o-mini', messages=messages,
+                response = await request_with_summary(
+                    llm_client, model_name or 'gpt-4o-mini', messages, on_event, model_round,
                     max_completion_tokens=8192,
                 )
                 diagnostics = _response_diagnostics(response)
                 if on_usage:
                     await on_usage(response)
-                reply = _text_from_content(
-                    _message_field(
-                        _message_field(response.choices[0], 'message') if response.choices else None,
-                        'content',
-                    )
-                )
+                message = _message_field(response.choices[0], 'message') if response.choices else None
+                reply = _text_from_content(_message_field(message, 'content'))
+                # 兼容直接返回纯文本的服务，避免把截断的摘要协议当作正文。
+                payload = {}
+                if reply and reply.lstrip().startswith('{'):
+                    try:
+                        data = json.loads(reply)
+                    except ValueError:
+                        if '"analysis_summary"' in reply or '"reply"' in reply:
+                            reply = None
+                    else:
+                        if 'analysis_summary' in data or 'reply' in data:
+                            payload = data
+                            reply = data.get('reply')
                 if not isinstance(reply, str) or not reply.strip():
                     if on_event:
                         trace_diagnostics = _trace_diagnostics(diagnostics)
@@ -128,6 +142,7 @@ async def direct_execute_node(state, llm_client=None, model_name=None, on_usage=
                     await on_event('trace', {
                         'type': 'model_response', 'round': model_round,
                         'model': model_name or 'gpt-4o-mini', 'status': 'received',
+                        'analysis_summary': public_summary(message, payload.get('analysis_summary')),
                         'elapsed_ms': round((time.perf_counter() - started_at) * 1000),
                         **trace_diagnostics,
                     })

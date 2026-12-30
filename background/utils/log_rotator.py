@@ -1,6 +1,7 @@
 """日志轮转工具"""
 import os
 import logging
+import re
 from pathlib import Path
 from datetime import datetime
 
@@ -49,6 +50,14 @@ def setup_rotating_logger(log_dir: str = "logs", max_files: int = 3) -> str:
     return str(current_log_file)
 
 
+def _keep_access_log(record: logging.LogRecord) -> bool:
+    """跳过频繁轮询画布详情产生的成功日志。"""
+    match record.args:
+        case (_, "GET", str(path), _, 200):
+            return re.fullmatch(r"/api-proxy/canvases/[0-9]+", path) is None
+    return True
+
+
 def configure_logging(log_file: str, level: int = logging.INFO):
     """
     配置日志：控制台 + 文件双输出
@@ -57,6 +66,8 @@ def configure_logging(log_file: str, level: int = logging.INFO):
         log_file: 日志文件路径
         level: 日志级别
     """
+    logging.getLogger("uvicorn.access").addFilter(_keep_access_log)
+
     # 日志格式
     formatter = logging.Formatter(
         '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
