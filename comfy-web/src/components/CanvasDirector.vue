@@ -18,7 +18,7 @@ const prompt = ref('')
 const sceneExamples = [
   {
     icon: Dog, title: '街边遛狗', shot: '侧面跟拍，人和小狗并肩走', seconds: 8,
-    prompt: '搭建一条有店铺、条纹遮阳棚、树和长椅的街道。一个穿橙色外套的人牵着小狗沿人行道走，牵引绳连接手和项圈并自然下垂。阳光柔和，低多边形风格，侧面跟拍，人和狗全程入画。',
+    prompt: '一个穿橙色外套的人牵小狗沿人行道走，牵引绳连接手和项圈并自然下垂。柔和侧光，干净的定格黏土风格。低机位从侧前方跟拍，人物约占画面高度七成，狗爪和鞋底全程入画，前方留出行走空间。背景疏落布置店铺、条纹遮阳棚、树和长椅，避开人物轮廓。',
   },
   {
     icon: Coffee, title: '咖啡馆重逢', shot: '双人对话，过肩正反打', seconds: 10,
@@ -74,7 +74,7 @@ function command(action: string, options: Record<string, unknown> = {}) {
     const timer = setTimeout(() => {
       pending.delete(id)
       reject(new Error('导演台未响应，请重新打开节点'))
-    }, 20000)
+    }, action === 'scene_capture' || action === 'scene_control' ? 180000 : 20000)
     pending.set(id, {
       resolve: data => { clearTimeout(timer); resolve(data) },
       reject: error => { clearTimeout(timer); reject(error) },
@@ -208,20 +208,27 @@ async function submit() {
     }
     let reply = result.reply
     if (review.value && hasScript()) {
-      progress.value = '正在检查相机画面…'
       try {
-        stage = '相机截图'
-        const previews = await command('scene_capture', { revision }) as string[]
-        stage = '复查场景'
-        const current = await readScene()
-        if (current.revision !== revision) throw new Error('场景已改变')
-        const correction = await generate(current, previews)
-        stage = '应用复查结果'
-        if (correction.operations.length) {
+        for (let round = 1; round <= 3; round++) {
+          progress.value = `正在复查关键画面（第 ${round} 轮）…`
+          stage = '相机截图'
+          const capture = await command('scene_capture', { revision }) as { images: string[]; frames: number[]; shaderError?: string }
+          stage = '复查场景'
+          const current = await readScene()
+          if (current.revision !== revision) throw new Error('场景已改变')
+          const context = { ...current, review_frames: capture.frames, review_round: round, shader_error: capture.shaderError }
+          const correction = await generate(context, capture.images)
+          stage = '应用复查结果'
+          if ((await readScene()).revision !== revision) {
+            reply += '\n复查期间场景已改变，已保留最新编辑，未应用旧画面的复查结果。'
+            break
+          }
           if (correction.operations.some(op => op.action === 'place' || op.action === 'scene_write')) throw new Error('复查返回了重复搭建指令')
-          await apply(revision, correction)
+          if (capture.shaderError && !correction.operations.length) throw new Error('着色器编译失败，模型未提供修正')
+          if (correction.operations.length) revision = await apply(revision, correction)
+          reply += '\n' + correction.reply
+          if (!correction.operations.length) break
         }
-        reply += '\n' + correction.reply
       } catch (err) {
         if (signal.aborted) return
         reportFailure(err)
@@ -293,7 +300,7 @@ onBeforeUnmount(() => {
           <p v-if="busy" class="assistant-progress" role="status">{{ progress }}</p>
         </div>
         <form class="assistant-composer" @submit.prevent="submit">
-          <label class="assistant-progress"><input v-model="review" type="checkbox" :disabled="busy" /> 将预览图发给所选模型复查一次</label>
+          <label class="assistant-progress"><input v-model="review" type="checkbox" :disabled="busy" /> 将关键画面发给所选模型复查，最多 3 轮</label>
           <p v-if="error" class="assistant-error" role="alert">{{ error }}</p>
           <div v-if="modelError" class="assistant-error" role="status">{{ modelError }} <ElButton text size="small" @click="loadModels">刷新</ElButton></div>
           <MediaReferenceInput v-model="prompt" :items="references" :show-references="false" :disabled="busy"
