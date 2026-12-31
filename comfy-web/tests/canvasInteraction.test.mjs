@@ -39,11 +39,95 @@ function canvasSetup(extra = {}) {
     subscribeCanvasTasks: () => () => {},
     watch: noop, provide: noop, onMounted: noop, onBeforeUnmount: noop, onBeforeRouteLeave: noop,
     ...extra,
-  }, ['openBoardTab', 'connectionPaths', 'connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'addNode', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'normalizeNode', 'syncModelParameters', 'run', 'assets', 'activeId', 'submitting', 'groupSelection', 'ungroupSelection', 'persistedNode', 'canUngroup', 'undo', 'redo', 'homeMode', 'paste', 'restoreNode', 'openPreview', 'stepPreview', 'closePreview', 'editingImage', 'saveEditedImage', 'previewAsset', 'previewItems', 'imageModels', 'videoModels', 'chatPanel', 'optimizePrompt'])
+  }, ['openBoardTab', 'connectionPaths', 'connectStart', 'connectEnd', 'connect', 'paneClick', 'connectionCandidates', 'addConnectedNode', 'addNode', 'importFiles', 'connectionMenu', 'pendingConnection', 'nodes', 'edges', 'ready', 'normalizeNode', 'syncModelParameters', 'run', 'assets', 'activeId', 'submitting', 'groupSelection', 'ungroupSelection', 'persistedNode', 'canUngroup', 'undo', 'redo', 'homeMode', 'paste', 'restoreNode', 'openPreview', 'stepPreview', 'closePreview', 'editingImage', 'saveEditedImage', 'previewAsset', 'previewItems', 'imageModels', 'videoModels', 'chatPanel', 'optimizePrompt'])
   setup.ready.value = true
   setup.nodes.value.push(makeNode('remote-imageGenerationNode', { x: 0, y: 0 }))
   return { ...setup, flow, window }
 }
+
+test('导演台复查时禁止退出，停止后恢复提示词且不再请求模型', async () => {
+  const noop = () => {}
+  const events = []
+  const actions = []
+  const started = Promise.withResolvers()
+  let exposed
+  let requests = 0
+  const director = loadSetup('../src/components/CanvasDirector.vue', {
+    ref, computed, nextTick: noop, onMounted: noop, onBeforeUnmount: noop,
+    defineProps: () => ({ canvasId: 1, node: { id: 'a' }, references: [] }),
+    defineEmits: () => event => events.push(event), defineExpose: api => { exposed = api },
+    Dog: {}, Coffee: {}, CarFront: {}, Mountain: {}, Headphones: {}, Swords: {}, TrainFront: {}, Rocket: {},
+    document: {}, window: { location: { origin: 'http://localhost' } }, getComputedStyle: () => ({}),
+    generateUUID: () => '1', directorStorage: () => ({}),
+    authFetch: async () => {
+      requests++
+      return Response.json({ reply: '已搭建', operations: [{ action: 'scene_write' }] })
+    },
+  }, ['ready', 'modelId', 'prompt', 'busy', 'messages', 'error', 'close', 'backupAndClose', 'stopGeneration',
+    'submit', 'frame', 'handleMessage'])
+  director.frame.value = { contentWindow: {
+    postMessage({ payload: { id, action } }, origin) {
+      actions.push(action)
+      const respond = data => director.handleMessage({ source: this, origin,
+        data: { type: 'storyai:canvas-director-response', payload: { id, data } } })
+      if (action === 'scene_capture') started.resolve(respond)
+      else void respond({ revision: '1', animated: false })
+    },
+  } }
+  director.ready.value = true
+  director.modelId.value = 1
+  director.prompt.value = '搭建街景'
+  const task = director.submit()
+  const finishCapture = await started.promise
+  await director.close()
+  await director.backupAndClose()
+  assert.equal(await exposed.saveBeforeLeave(), false)
+  assert.deepEqual(events, [])
+  director.stopGeneration()
+  await finishCapture({ images: [], frames: [] })
+  await task
+  assert.deepEqual(actions, ['scene_read', 'scene_control', 'scene_capture'])
+  assert.equal(requests, 1)
+  assert.equal(director.busy.value, false)
+  assert.equal(director.prompt.value, '搭建街景')
+  assert.equal(director.error.value, '')
+  assert.deepEqual(director.messages.value, [])
+  assert.equal(await exposed.saveBeforeLeave(), true)
+  await director.close()
+  assert.deepEqual(events, ['close'])
+})
+
+test('导演台导出的视频和截图分别连接原节点，撤销重做和普通上传不混淆来源', async () => {
+  const canvas = canvasSetup({
+    uploadInputImage: async asset => asset,
+    getCanvasAssets: async () => [],
+  })
+  const director = canvas.addNode(DIRECTOR_NODE, { x: 500, y: 100 })
+  await canvas.importFiles([{ id: 7, asset_type: 'video' }, { id: 8, asset_type: 'picture' }], undefined, director.id)
+  const [video, image] = canvas.nodes.value.slice(-2)
+  assert.deepEqual(video.data.outputs.video.value.assetIds, [7])
+  assert.deepEqual(image.data.outputs.image.value.assetIds, [8])
+  assert.ok(video.position.x > director.position.x)
+  assert.notDeepEqual(video.position, image.position)
+  assert.deepEqual(canvas.edges.value.map(e => [e.source, e.target, e.sourceHandle, e.targetHandle]), [
+    [director.id, video.id, 'export', 'origin'],
+    [director.id, image.id, 'export', 'origin'],
+  ])
+  // Vue Flow 挂载和恢复画布时会重新校验已有连线。
+  const [edge] = canvas.edges.value
+  const accepts = candidate => validConnection(candidate, canvas.nodes.value, canvas.edges.value)
+  assert.ok(canvas.edges.value.every(accepts))
+  assert.equal(accepts({ ...edge, id: 'duplicate' }), false)
+  assert.equal(accepts({ ...edge, target: canvas.nodes.value[0].id }), false)
+  assert.equal(accepts({ ...edge, source: image.id }), false)
+  assert.equal(accepts({ ...edge, targetHandle: 'in' }), false)
+  canvas.undo()
+  assert.ok(!canvas.edges.value.some(e => e.target === image.id))
+  canvas.redo()
+  assert.equal(canvas.edges.value.at(-1).target, image.id)
+  await canvas.importFiles([{ id: 9, asset_type: 'video' }])
+  assert.equal(canvas.edges.value.length, 2)
+})
 
 test('打开其他画布和新建画布使用独立标签页，保留当前画布和编辑内容', () => {
   const canvas = canvasSetup({

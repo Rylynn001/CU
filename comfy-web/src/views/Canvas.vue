@@ -72,6 +72,7 @@ const imageModels = ref<ApiModel[]>([])
 const videoModels = ref<ApiModel[]>([])
 const chatReferences = computed(() => canvasReferences(nodes.value, assets.value))
 const directorNode = ref<{ id: string; label: string }>()
+const director = ref<InstanceType<typeof CanvasDirector>>()
 const pickerVisible = ref(false)
 const pickerNode = ref<string>()
 const pickerPosition = ref<{ x: number; y: number }>()
@@ -489,7 +490,7 @@ async function createNamedBoard(boardName: string) {
   } finally { creating.value = false }
 }
 
-function addNode(type: string, position?: { x: number; y: number }, assetId?: number) {
+function addNode(type: string, position?: { x: number; y: number }, assetId?: number, director?: CanvasNode) {
   if (!canEdit.value) return
   const element = window.document.querySelector('.canvas-workspace')!.getBoundingClientRect()
   // 从工具栏新建时为节点下方的参数面板和移动端工具栏留出空间。
@@ -502,7 +503,13 @@ function addNode(type: string, position?: { x: number; y: number }, assetId?: nu
     x: element.left + element.width / 2 - halfWidth,
     y: element.top + nodeTop,
   })
-  if (!position) {
+  if (director) {
+    const source = flow.findNode(director.id)
+    const origin = source?.computedPosition ?? director.position
+    point.x = origin.x + (source?.dimensions.width || director.data.width || 324) + 160
+    point.y = origin.y
+    while (nodes.value.some(node => Math.abs(node.position.x - point.x) < 340 && Math.abs(node.position.y - point.y) < 360)) point.y += 400
+  } else if (!position) {
     while (nodes.value.some(node => Math.abs(node.position.x - point.x) < 340 && Math.abs(node.position.y - point.y) < 300)) point.x += 360
   }
   const node = makeNode(type, point)
@@ -514,6 +521,9 @@ function addNode(type: string, position?: { x: number; y: number }, assetId?: nu
   nodes.value.forEach(item => { item.selected = false })
   node.selected = true
   nodes.value.push(node)
+  if (director) {
+    edges.value.push({ id: generateCanvasId(), source: director.id, sourceHandle: 'export', target: node.id, targetHandle: 'origin', type: 'simplebezier' })
+  }
   menu.value = undefined
   pushHistory()
   return node
@@ -710,6 +720,16 @@ function duplicate(id: string) {
   if (!source || source.type === GROUP_NODE || !canEdit.value) return
   const copy = JSON.parse(JSON.stringify({ id: source.id, type: source.type, position: source.position, data: source.data })) as CanvasNode
   copy.id = generateCanvasId()
+  if (source.type === DIRECTOR_NODE) {
+    copy.data.directorCopyOf = id
+    // 尚未打开迁移的旧工程只存在当前浏览器。
+    const prefix = `storyai-3d-director-desk-demo:canvas-${activeId.value}-`
+    const legacy = localStorage.getItem(prefix + id)
+    if (legacy) {
+      try { localStorage.setItem(prefix + copy.id, legacy) }
+      catch { ElMessage.warning('本地空间不足，请先打开原导演台完成同步再复制'); return }
+    }
+  }
   const point = flow.findNode(id)?.computedPosition ?? source.position
   copy.position = { x: point.x + 40, y: point.y + 60 }
   delete copy.data!.task
@@ -820,6 +840,8 @@ function applyAssets(selected: ImportedAsset[], position?: CanvasNode['position'
     const video = asset.asset_type === 'video'
     if (target?.type === 'remote-depthNode') {
       target.data.inputAssetIds = [asset.id]
+    } else if (target?.type === DIRECTOR_NODE) {
+      addNode(video ? 'remote-videoNode' : 'remote-imageNode', undefined, asset.id, target)
     } else if (target) {
       if ((target.type === 'remote-videoNode') !== video) { ElMessage.warning('素材类型与节点不匹配'); continue }
       target.data.outputs[video ? 'video' : 'image'] = { dataType: video ? 'VIDEO' : 'IMAGE', value: { assetIds: [asset.id] } }
@@ -839,7 +861,7 @@ async function locateAssets(ids: string[]) {
   await flow.fitView({ nodes: ids, maxZoom: 1, padding: .3 })
 }
 
-async function importFiles(files: File[], position?: { x: number; y: number }) {
+async function importFiles(files: File[], position?: { x: number; y: number }, directorId?: string) {
   if (!canEdit.value || !files.length) return
   if (uploadBusy.value) { ElMessage.info('请等待当前素材上传完成'); return }
   const boardId = activeId.value
@@ -855,7 +877,7 @@ async function importFiles(files: File[], position?: { x: number; y: number }) {
   finally {
     uploadBusy.value = false
     if (imported.length && activeId.value === boardId && !disposed) {
-      applyAssets(imported, position)
+      applyAssets(imported, position, directorId)
     }
   }
 }
@@ -1087,6 +1109,7 @@ function preventBrowserZoom(event: WheelEvent) {
 }
 onBeforeRouteLeave(async () => {
   if (submitting.size || uploadBusy.value || chatBusy.value) { ElMessage.warning('当前操作完成后即可离开画布'); return false }
+  if (director.value && !await director.value.saveBeforeLeave()) return false
   try { await persist(); return true } catch (error) { ElMessage.error(message(error)); return false }
 })
 async function optimizePrompt(id: string, skillId: string) {
@@ -1133,9 +1156,14 @@ function closePreview() {
 }
 
 provide(canvasActionsKey, {
-  openDirector: id => {
+  openDirector: async id => {
     const node = nodes.value.find(item => item.id === id && item.type === DIRECTOR_NODE)
-    if (node && activeId.value) directorNode.value = { id, label: node.data.label }
+    if (!node || !activeId.value) return
+    const board = activeId.value
+    try {
+      await persist()
+      if (activeId.value === board && nodes.value.some(item => item.id === id)) directorNode.value = { id, label: node.data.label }
+    } catch (error) { ElMessage.error(message(error)) }
   },
   assets,
   imageModels,
@@ -1354,8 +1382,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(saveTimer); unsubscribeTas
     <AssetPicker v-model:visible="pickerVisible" :max-select="pickerNode ? 1 : 20" allow-video @select="applyAssets($event, pickerPosition, pickerNode)" />
     <ImageEditor v-if="editingImage" visible :image-src="editingImage.asset.url" :saving="uploadBusy"
       confirm-label="保存到画布" @confirm="saveEditedImage" @cancel="editingImage = undefined" />
-    <CanvasDirector v-if="directorNode && activeId" :canvas-id="activeId" :node="directorNode" :references="chatReferences"
-      @close="directorNode = undefined" @captures="importFiles" />
+    <CanvasDirector v-if="directorNode && activeId" ref="director" :canvas-id="activeId" :node="directorNode" :references="chatReferences"
+      @close="directorNode = undefined" @captures="importFiles($event, undefined, directorNode.id)" />
     <MediaViewer
       :visible="!!previewAsset" :src="previewAsset?.url ?? ''" :type="previewAsset?.type"
       :autoplay="previewAsset?.type === 'video'" :asset-id="previewAsset?.id" bottom-nav

@@ -1,4 +1,5 @@
 """模拟导演台的模型与浏览器请求，不调用外部服务。"""
+import asyncio
 import json
 import unittest
 from functools import partial
@@ -58,6 +59,25 @@ class DirectorLoggingTest(unittest.TestCase):
         data = ''.join(f'data: {json.dumps(chunk, ensure_ascii=False)}\n\n' for chunk in chunks)
         return httpx.Response(200, text=data + 'data: [DONE]\n\n',
                               headers={'content-type': 'text/event-stream', 'x-request-id': 'provider-42'})
+
+    def test_disconnect_stops_generation(self):
+        stopped = asyncio.Event()
+
+        async def generate(*args):
+            try:
+                await asyncio.Future()
+            finally:
+                stopped.set()
+
+        async def receive():
+            return {'type': 'http.disconnect'}
+
+        connection = workflow.Request({'type': 'http'}, receive)
+        request = workflow.DirectorSceneRequest(**self.payload)
+        with patch.object(workflow, '_generate_director_scene', generate), self.assertRaises(workflow.HTTPException) as error:
+            asyncio.run(workflow.generate_director_scene(request, connection, {'user_id': 7}))
+        self.assertEqual(error.exception.status_code, 499)
+        self.assertTrue(stopped.is_set())
 
     def test_streamed_scene(self):
         source = '私密脚本\nreturn {frames:1}'

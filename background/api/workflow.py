@@ -9,7 +9,7 @@ import time
 import traceback
 import uuid
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from typing import Annotated, Optional, Dict, Any, List, Literal
@@ -222,7 +222,7 @@ async def log_director_scene_error(request: DirectorSceneError, user: dict = Dep
 
 
 @router.post('/director/scene', response_model=DirectorSceneResult)
-async def generate_director_scene(request: DirectorSceneRequest, user: dict = Depends(get_current_user)):
+async def generate_director_scene(request: DirectorSceneRequest, connection: Request, user: dict = Depends(get_current_user)):
     started = time.perf_counter()
     phase = '复查' if request.previews else '生成'
     if 'runtime_error' in request.context:
@@ -230,8 +230,14 @@ async def generate_director_scene(request: DirectorSceneRequest, user: dict = De
     tag = f'导演台{phase} request_id={request.request_id} canvas_id={request.canvas_id}'
     logger.info('%s 开始 user_id=%s model_id=%s 消息字数=%d 引用素材=%d 截图=%d',
                 tag, user['user_id'], request.model_id, len(request.message), len(request.asset_mentions), len(request.previews))
+    # 请求体已解析完，浏览器停止生成时同时关闭上游模型请求。
+    generation = asyncio.create_task(_generate_director_scene(request, user, tag))
+    disconnect = asyncio.create_task(connection.receive())
     try:
-        result = await _generate_director_scene(request, user, tag)
+        done, _ = await asyncio.wait((generation, disconnect), return_when=asyncio.FIRST_COMPLETED)
+        if disconnect in done and disconnect.result()['type'] == 'http.disconnect':
+            raise HTTPException(status_code=499, detail='已停止生成场景')
+        result = await generation
     except HTTPException as error:
         logger.log(logging.ERROR if error.status_code >= 500 else logging.WARNING,
                    '%s 失败 status=%d 耗时=%.0fms 原因=%s', tag, error.status_code,
@@ -240,6 +246,10 @@ async def generate_director_scene(request: DirectorSceneRequest, user: dict = De
     except Exception:
         logger.exception('%s 异常 耗时=%.0fms', tag, (time.perf_counter() - started) * 1000)
         raise
+    finally:
+        disconnect.cancel()
+        generation.cancel()
+        await asyncio.gather(disconnect, generation, return_exceptions=True)
     logger.info('%s 校验通过 耗时=%.0fms 操作数=%d 操作=%s', tag, (time.perf_counter() - started) * 1000,
                 len(result.operations), [op.action for op in result.operations])
     return result

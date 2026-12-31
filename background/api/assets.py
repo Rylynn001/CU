@@ -1,10 +1,11 @@
 """资产管理相关路由"""
 import uuid
 import pathlib
+import re
 import subprocess
 import asyncio
-from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Query
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Query, Request
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from api.auth import get_current_user
@@ -20,9 +21,48 @@ class AssetFavoriteRequest(BaseModel):
 
 # ── 文件服务 ──────────────────────────────────────────────────────────────
 
+def media_response(path: pathlib.Path, request: Request):
+    # 当前 Starlette 的 FileResponse 不处理 Range，分段 MP4 需要跳读后续片段才能获取总时长。
+    if path.suffix.lower() != '.mp4':
+        return FileResponse(path)
+
+    stat = path.stat()
+    response = FileResponse(path, stat_result=stat, headers={'Accept-Ranges': 'bytes'})
+    if request.method == 'HEAD' or request.headers.get('if-range') not in (
+        None, response.headers['etag'], response.headers['last-modified']
+    ):
+        return response
+
+    match = re.fullmatch(r'bytes=([0-9]{0,20})-([0-9]{0,20})', request.headers.get('range', ''), re.I)
+    if not match or not any(match.groups()):
+        return response
+
+    first, last = match.groups()
+    size = stat.st_size
+    start = int(first) if first else max(0, size - int(last))
+    end = min(int(last), size - 1) if first and last else size - 1
+    if start > end:
+        return Response(status_code=416, headers={'Content-Range': f'bytes */{size}'})
+
+    def chunks():
+        with path.open('rb') as video:
+            video.seek(start)
+            remaining = end - start + 1
+            while remaining:
+                chunk = video.read(min(remaining, 256 * 1024))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+                yield chunk
+
+    response.headers['content-range'] = f'bytes {start}-{end}/{size}'
+    response.headers['content-length'] = str(end - start + 1)
+    return StreamingResponse(chunks(), status_code=206, headers=response.headers)
+
+
 @router.get('/output/{filename}')
 @router.head('/output/{filename}')
-async def serve_output_file(filename: str):
+async def serve_output_file(filename: str, request: Request):
     """提供输出文件服务"""
     # 安全检查：防止路径遍历和路径分隔符
     if '..' in filename or '/' in filename or '\\' in filename:
@@ -32,12 +72,12 @@ async def serve_output_file(filename: str):
     if not file_path.exists():
         raise HTTPException(status_code=404, detail='File not found')
 
-    return FileResponse(file_path)
+    return media_response(file_path, request)
 
 
 @router.get('/view')
 @router.head('/view')
-async def serve_view_file(filename: str, type: str = 'output'):
+async def serve_view_file(filename: str, request: Request, type: str = 'output'):
     """提供文件预览服务(兼容 ComfyUI 的 /view 接口)"""
     # 安全检查：防止路径遍历
     if '..' in filename:
@@ -52,7 +92,7 @@ async def serve_view_file(filename: str, type: str = 'output'):
     if not file_path.exists():
         raise HTTPException(status_code=404, detail='File not found')
 
-    return FileResponse(file_path)
+    return media_response(file_path, request)
 
 
 # 文件验证配置

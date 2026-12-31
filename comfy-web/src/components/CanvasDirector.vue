@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElButton, ElMessage } from 'element-plus'
-import { CarFront, Coffee, Dog, Headphones, Mountain, Play, Rocket, Sparkles, Swords, TrainFront, X } from '@lucide/vue'
+import { CarFront, Coffee, Dog, Headphones, LoaderCircle, Mountain, Play, Rocket, Sparkles, Square, Swords, TrainFront, X } from '@lucide/vue'
 import { PromptInputSubmit } from '@/components/ai-elements/prompt-input'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { authFetch } from '../api/apiService'
+import { directorStorage } from '../services/directorScene'
 import { getLanguageModels, type LanguageModel } from '../api/workflow'
 import { generateUUID } from '../utils/uuid'
 import type { CanvasReference } from '../services/canvasGraph'
@@ -54,6 +57,7 @@ const modelId = ref<number>()
 const modelError = ref('')
 const ready = ref(false)
 const busy = ref(false)
+const stopping = ref(false)
 const progress = ref('')
 const review = ref(true)
 const hasPreview = ref(false)
@@ -61,14 +65,22 @@ const error = ref('')
 const messages = ref<{ role: 'user' | 'assistant'; text: string }[]>([])
 const references = computed(() => props.references.filter(item => item.url))
 const theme = getComputedStyle(document.documentElement).colorScheme === 'light' ? 'light' : 'dark'
-const frameUrl = `/director/index.html?canvas=1&theme=${theme}&instanceId=${encodeURIComponent(`canvas-${props.canvasId}-${props.node.id}`)}`
+const frameUrl = `/director/index.html?canvas=1&sync=1&theme=${theme}&instanceId=${encodeURIComponent(`canvas-${props.canvasId}-${props.node.id}`)}`
+const storage = directorStorage(props.canvasId, props.node.id, command)
+const syncError = ref('')
+const saving = ref(false)
+const closing = ref(false)
+let initializing = false
+let dirty = false
+let saveTimer: ReturnType<typeof setTimeout>
+let currentSave: Promise<void> | undefined
 let requestNumber = 0
 let controller: AbortController | undefined
 const pending = new Map<string, { resolve: (data: unknown) => void; reject: (error: Error) => void }>()
 
 function command(action: string, options: Record<string, unknown> = {}) {
   const target = frame.value?.contentWindow
-  if (!target || !ready.value) return Promise.reject(new Error('导演台仍在加载'))
+  if (!target) return Promise.reject(new Error('导演台仍在加载'))
   return new Promise<unknown>((resolve, reject) => {
     const id = String(++requestNumber)
     const timer = setTimeout(() => {
@@ -83,15 +95,91 @@ function command(action: string, options: Record<string, unknown> = {}) {
   })
 }
 
+async function initialize() {
+  if (initializing || ready.value) return
+  initializing = true
+  syncError.value = ''
+  try {
+    const { turns, dirty: restored, staleDraft } = await storage.load()
+    messages.value = turns.flatMap(turn => [
+      { role: 'user' as const, text: turn.question },
+      { role: 'assistant' as const, text: turn.reply },
+    ])
+    const scene = await readScene()
+    hasPreview.value = scene.cameras.some(c => c.id === scene.active_camera_id && c.keyframes?.length)
+    ready.value = true
+    if (staleDraft) ElMessage.warning('服务器已有更新，已打开服务器版本，未自动应用旧草稿。')
+    if (restored) scheduleSave(0)
+    void scrollTranscript()
+  } catch (err) {
+    syncError.value = err instanceof Error ? err.message : '场景加载失败'
+  } finally { initializing = false }
+}
+
+function scheduleSave(delay = 700) {
+  dirty = true
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => { void flush() }, delay)
+}
+
+async function flush() {
+  clearTimeout(saveTimer)
+  if (currentSave) return currentSave
+  if (!ready.value || !dirty) return
+  saving.value = true
+  syncError.value = ''
+  currentSave = (async () => {
+    try {
+      while (dirty) {
+        dirty = false
+        await storage.save()
+      }
+    } catch (err) {
+      dirty = true
+      syncError.value = err instanceof Error ? err.message : '场景保存失败'
+      try { storage.keepDraft() }
+      catch (draftError) { syncError.value += String(draftError) }
+    } finally {
+      saving.value = false
+      currentSave = undefined
+    }
+  })()
+  await currentSave
+}
+
+async function backupAndClose() {
+  if (busy.value || closing.value) return
+  closing.value = true
+  await flush()
+  if (!dirty || storage.downloadBackup()) emit('close')
+  closing.value = false
+}
+
+async function close() {
+  if (busy.value || closing.value) return
+  closing.value = true
+  await flush()
+  if (!dirty) emit('close')
+  closing.value = false
+}
+
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (busy.value || dirty || saving.value) { event.preventDefault(); event.returnValue = '' }
+}
+defineExpose({
+  async saveBeforeLeave() {
+    if (busy.value) return false
+    await flush()
+    return !busy.value && !dirty
+  },
+})
+
 async function handleMessage(event: MessageEvent) {
   if (event.source !== frame.value?.contentWindow || event.origin !== window.location.origin) return
   const { type, payload } = event.data ?? {}
-  if (type === 'storyai:director-desk-ready') {
-    ready.value = true
-    const scene = await readScene().catch(() => undefined)
-    hasPreview.value = !!scene?.cameras.some(c => c.id === scene.active_camera_id && c.keyframes?.length)
-  }
-  if (type === 'storyai:director-desk-close') emit('close')
+  if (type === 'storyai:director-desk-ready') void initialize()
+  if (type === 'storyai:director-project-changed' && ready.value) scheduleSave()
+  if (type === 'storyai:director-desk-close') void close()
   if (type === 'storyai:canvas-director-response') {
     const request = pending.get(payload?.id)
     if (!request) return
@@ -132,9 +220,14 @@ function readScene() {
   return command('scene_read') as Promise<SceneState>
 }
 
+function stopGeneration() {
+  stopping.value = true
+  controller?.abort()
+}
+
 async function submit() {
   const text = prompt.value.trim()
-  if (!text || busy.value || !modelId.value || !ready.value) return
+  if (!text || busy.value || closing.value || !modelId.value || !ready.value) return
   const assetMentions: Record<number, string> = {}
   error.value = ''
   for (const token of text.match(/@(?:图片|视频)[1-9]\d*/g) ?? []) {
@@ -164,12 +257,14 @@ async function submit() {
   }
 
   async function generate(context: SceneState, previews?: string[]): Promise<SceneResult> {
+    signal.throwIfAborted()
     stage = '请求模型'
     const response = await authFetch('/api/api-proxy/workflow/director/scene', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
       body: JSON.stringify({ request_id: requestId, canvas_id: props.canvasId, model_id: modelId.value, message: text, context, asset_mentions: assetMentions, previews }),
     })
     const result = await response.json()
+    signal.throwIfAborted()
     if (!response.ok) {
       const issue = response.status === 422 && Array.isArray(result.detail) && result.detail[0]
       if (issue) reportFailure(`422 ${issue.loc?.join('.')} ${issue.type}`)
@@ -215,10 +310,11 @@ async function submit() {
     let reply = result.reply
     if (review.value && hasScript()) {
       try {
-        for (let round = 1; round <= 3; round++) {
+        for (let round = 1; !signal.aborted; round++) {
           progress.value = `正在复查关键画面（第 ${round} 轮）…`
           stage = '相机截图'
           const capture = await command('scene_capture', { revision }) as { images: string[]; frames: number[]; shaderError?: string }
+          signal.throwIfAborted()
           stage = '复查场景'
           const current = await readScene()
           if (current.revision !== revision) throw new Error('场景已改变')
@@ -236,7 +332,7 @@ async function submit() {
           if (!correction.operations.length) break
         }
       } catch (err) {
-        if (signal.aborted) return
+        if (signal.aborted) throw err
         reportFailure(err)
         reply += '\n已保留生成结果。复查未完成，' + (err instanceof Error ? err.message : '请检查模型是否支持图片。')
       }
@@ -249,14 +345,19 @@ async function submit() {
         reply += '\n相机轨迹未能精简，已保留原始运镜。'
       }
     }
+    signal.throwIfAborted()
     messages.value.push({ role: 'assistant', text: reply })
+    storage.addTurn({ request_id: requestId, question: text, reply })
+    scheduleSave(0)
   } catch (err) {
-    if (signal.aborted) return
-    reportFailure(err)
     messages.value.pop()
     prompt.value = text
+    if (signal.aborted) return
+    reportFailure(err)
     error.value = err instanceof Error ? err.message : '场景生成失败，请重试'
   } finally {
+    controller = undefined
+    stopping.value = false
     busy.value = false
     void scrollTranscript()
   }
@@ -277,9 +378,12 @@ function onKeydown(event: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener('message', handleMessage)
+  window.addEventListener('beforeunload', beforeUnload)
   void loadModels()
 })
 onBeforeUnmount(() => {
+  clearTimeout(saveTimer)
+  window.removeEventListener('beforeunload', beforeUnload)
   window.removeEventListener('message', handleMessage)
   controller?.abort()
   for (const request of pending.values()) request.reject(new Error('导演台已关闭'))
@@ -289,14 +393,15 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div class="director-workspace" role="dialog" aria-modal="true" :aria-label="node.label">
-      <iframe ref="frame" class="director-viewport" :src="frameUrl" title="3D 场景编辑器" allow="fullscreen" />
+    <div class="director-workspace" role="dialog" aria-modal="true" :aria-label="node.label" :inert="busy">
+      <iframe ref="frame" class="director-viewport" :inert="!ready || closing" :src="frameUrl" title="3D 场景编辑器" allow="fullscreen" />
       <aside class="director-assistant" aria-labelledby="director-assistant-title">
         <header class="assistant-header">
           <Sparkles :size="17" aria-hidden="true" />
           <h2 id="director-assistant-title">AI 场景助手</h2>
+          <span v-if="!syncError && (!ready || saving)" class="assistant-progress" role="status">{{ ready ? '保存中…' : '加载中…' }}</span>
           <ElButton v-if="hasPreview" text size="small" :disabled="busy" @click="playPreview"><Play :size="14" aria-hidden="true" /> 播放预演</ElButton>
-          <button type="button" class="assistant-close" aria-label="返回画布" title="返回画布" @click="emit('close')"><X :size="15" /></button>
+          <button type="button" class="assistant-close" :disabled="closing" aria-label="返回画布" title="返回画布" @click="close"><X :size="15" /></button>
         </header>
         <div ref="transcript" class="assistant-transcript" role="log" aria-live="polite">
           <div v-if="!messages.length" class="assistant-suggestion">
@@ -311,10 +416,13 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <p v-for="(message, index) in messages" :key="index" class="assistant-message" :class="message.role">{{ message.text }}</p>
-          <p v-if="busy" class="assistant-progress" role="status">{{ progress }}</p>
         </div>
         <form class="assistant-composer" @submit.prevent="submit">
-          <label class="assistant-progress"><input v-model="review" type="checkbox" :disabled="busy" /> 将关键画面发给所选模型复查，最多 3 轮</label>
+          <p v-if="syncError" class="assistant-error" role="alert">{{ ready ? '未保存。' : '加载失败。' }}{{ syncError }}
+            <ElButton text size="small" @click="ready ? flush() : initialize()">重试</ElButton>
+            <ElButton v-if="ready" text size="small" :disabled="closing" @click="backupAndClose">下载工程草稿并退出</ElButton>
+          </p>
+          <label class="assistant-progress"><input v-model="review" type="checkbox" :disabled="busy" /> 将关键画面发给所选模型复查</label>
           <p v-if="error" class="assistant-error" role="alert">{{ error }}</p>
           <div v-if="modelError" class="assistant-error" role="status">{{ modelError }} <ElButton text size="small" @click="loadModels">刷新</ElButton></div>
           <MediaReferenceInput v-model="prompt" :items="references" :show-references="false" :disabled="busy"
@@ -334,9 +442,22 @@ onBeforeUnmount(() => {
       </aside>
     </div>
   </Teleport>
+  <Dialog :open="busy">
+    <DialogContent class="ai-elements director-generation justify-items-center text-center" :show-close-button="false"
+      @escape-key-down.prevent @interact-outside.prevent>
+      <LoaderCircle class="animate-spin" :size="28" aria-hidden="true" />
+      <DialogTitle>AI 正在生成场景</DialogTitle>
+      <DialogDescription role="status">{{ stopping ? '正在停止生成…' : progress }}</DialogDescription>
+      <Button type="button" :disabled="stopping" @click="stopGeneration">
+        <Square :size="14" fill="currentColor" aria-hidden="true" />停止生成
+      </Button>
+    </DialogContent>
+  </Dialog>
 </template>
 
 <style scoped>
+:global([data-slot="dialog-overlay"]:has(+ .director-generation)) { z-index: 10001; background: rgba(var(--color-black-rgb), 0.58); backdrop-filter: grayscale(1); }
+:global(.ai-elements.director-generation) { z-index: 10002; max-width: min(320px, calc(100vw - 32px)); --ai-background: var(--color-gray-medium); }
 .director-workspace { position: fixed; inset: 0; z-index: 9999; display: grid; grid-template-columns: minmax(0, 1fr) minmax(290px, 24%); background: var(--color-bg); }
 .director-viewport { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; border: 0; }
 .director-assistant { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--color-gray-deep); color: var(--color-text); }

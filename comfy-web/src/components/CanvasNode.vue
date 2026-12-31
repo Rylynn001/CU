@@ -395,6 +395,9 @@ function resetHandle(event: PointerEvent) {
       @click.stop
       @dblclick.stop
     />
+    <!-- 导出连线只标记来源，不参与素材输入和手动连接。 -->
+    <Handle v-if="isDirector" id="export" type="source" :position="Position.Right" :connectable="false" class="node-handle invisible" />
+    <Handle v-else-if="type === 'remote-imageNode' || type === 'remote-videoNode'" id="origin" type="target" :position="Position.Left" :connectable="false" class="node-handle invisible" />
     <template v-for="handle in data.handles" :key="handle.id">
       <Handle
         :id="handle.id"

@@ -21,6 +21,7 @@ export interface CanvasHandle {
   label: string
 }
 export interface CanvasNodeData {
+  directorCopyOf?: string
   width?: number
   height?: number
   label: string
@@ -172,15 +173,21 @@ export function makeNode(type: string, position: { x: number; y: number }): Canv
 
 export function validConnection(connection: Connection & { id?: string }, nodes: CanvasNode[], edges: CanvasEdge[]): boolean {
   if (connection.source === connection.target) return false
+  if (edges.some(edge => edge.id !== connection.id && edge.source === connection.source && edge.target === connection.target && edge.sourceHandle === connection.sourceHandle && edge.targetHandle === connection.targetHandle)) return false
   const sourceNode = nodes.find(node => node.id === connection.source)
+  const targetNode = nodes.find(node => node.id === connection.target)
+  // 导出连线只记录素材来源，专用端口不在可拖拽的输入输出列表中。
+  if (sourceNode?.type === DIRECTOR_NODE) {
+    return !!connection.id && connection.sourceHandle === 'export' && connection.targetHandle === 'origin'
+      && (targetNode?.type === 'remote-videoNode' || targetNode?.type === 'remote-imageNode')
+  }
   const source = sourceNode?.data.handles.find(handle => handle.id === connection.sourceHandle && handle.type === 'source')
-  const target = nodes.find(node => node.id === connection.target)?.data?.handles.find(handle => handle.id === connection.targetHandle && handle.type === 'target')
+  const target = targetNode?.data?.handles.find(handle => handle.id === connection.targetHandle && handle.type === 'target')
   if (!source || !target) return false
   const sourceType = sourceNode?.data.outputs[source.id]?.dataType ?? source.dataType
   const sourceTypes = Array.isArray(sourceType) ? sourceType : [sourceType]
   const targetTypes = Array.isArray(target.dataType) ? target.dataType : [target.dataType]
   if (!sourceTypes.some(type => targetTypes.includes(type))) return false
-  if (edges.some(edge => edge.id !== connection.id && edge.source === connection.source && edge.target === connection.target && edge.sourceHandle === connection.sourceHandle && edge.targetHandle === connection.targetHandle)) return false
   // 阻止环路，保证引用关系可以沿上游解释。
   const pending = [connection.target]
   const seen = new Set<string>()

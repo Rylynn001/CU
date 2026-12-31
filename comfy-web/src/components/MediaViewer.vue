@@ -141,7 +141,7 @@ function onImageLoad(event: Event) {
 function onLoadedMetadata() {
   const video = videoRef.value
   if (!video) return
-  duration.value = video.duration || 0
+  duration.value = Number.isFinite(video.duration) ? video.duration : 0
   mediaWidth.value = video.videoWidth
   mediaHeight.value = video.videoHeight
 }
@@ -344,6 +344,7 @@ onUnmounted(() => {
                 @pause="isPlaying = false"
                 @timeupdate="onTimeUpdate"
                 @loadedmetadata="onLoadedMetadata"
+                @durationchange="onLoadedMetadata"
                 @click="togglePlay"
               />
 

@@ -53,6 +53,15 @@ def save_canvas(canvas_id: int, user_id: int, name: str, document: dict, base_no
         existing_nodes = {node['id']: node for node in existing['nodes']}
         for node in document['nodes']:
             server_data = existing_nodes.get(node['id'], {}).get('data', {})
+            # 与新节点在同一事务复制工程。撤销后重做保留副本自己的编辑和对话。
+            source_id = node['data'].get('directorCopyOf')
+            if (node['type'] == 'remote-director3dNode' and node['id'] not in existing_nodes
+                    and isinstance(source_id, str) and source_id != node['id']):
+                cursor.execute(
+                    '''INSERT INTO director_scenes (canvas_id, node_id, scene_data)
+                       SELECT canvas_id, %s, scene_data FROM director_scenes AS original WHERE canvas_id=%s AND node_id=%s
+                       ON DUPLICATE KEY UPDATE revision=director_scenes.revision''',
+                    (node['id'], canvas_id, source_id))
             if server_data.get('executionId'):
                 node['data']['executionId'] = server_data['executionId']
         cursor.execute(
