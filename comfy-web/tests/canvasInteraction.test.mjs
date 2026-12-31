@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
-import { computed, markRaw, reactive, ref } from 'vue'
+import { computed, markRaw, nextTick, reactive, ref, watch } from 'vue'
+import { chatReferences, remapMentions, toChatAsset } from '../src/services/chatDraft.ts'
 import { DEPTH_NODE_DEFAULTS, DEPTH_NODE_HANDLES, DIRECTOR_NODE, GROUP_NODE, canvasAssetNodes, canvasReferences, collectInputs, makeNode, nodeKinds, seedanceTask, seedanceVersion, validConnection } from '../src/services/canvasGraph.ts'
 import { cacheAssetFavoriteTags } from '../src/composables/useAssetFavorites.ts'
 import { IMAGE_ASPECT_RATIOS, VIDEO_ASPECT_RATIOS, generationParameterFields, normalizeAspectRatioParameters } from '../src/constants/aspectRatios.ts'
@@ -45,20 +46,41 @@ function canvasSetup(extra = {}) {
   return { ...setup, flow, window }
 }
 
-test('导演台复查时禁止退出，停止后恢复提示词且不再请求模型', async () => {
+function directorSetup(bindings, names) {
   const noop = () => {}
+  return loadSetup('../src/components/CanvasDirector.vue', {
+    ref, computed, watch, chatReferences, remapMentions, toChatAsset, nextTick: noop, onMounted: noop, onBeforeUnmount: noop,
+    defineProps: () => ({ canvasId: 1, node: { id: 'a' }, references: [] }),
+    defineEmits: () => noop, defineExpose: noop,
+    Dog: {}, Coffee: {}, CarFront: {}, Mountain: {}, Headphones: {}, Swords: {}, TrainFront: {}, Rocket: {},
+    document: {}, window: { location: { origin: 'http://localhost' } }, getComputedStyle: () => ({}),
+    generateUUID: () => '1', directorStorage: () => ({}),
+    ...bindings,
+  }, names)
+}
+
+test('导演台按选择顺序插入资产库引用，与画布素材去重并跟随编号变化', async () => {
+  const image = { id: 1, location: 'a.png' }
+  const props = reactive({ canvasId: 1, node: { id: 'a' }, references: chatReferences([toChatAsset(image)]) })
+  const director = directorSetup({ defineProps: () => props }, ['promptInput', 'prompt', 'addAssets', 'references'])
+  director.promptInput.value = { insert(items) { director.prompt.value = items.map(item => item.mention).join(' ') } }
+  director.addAssets([{ id: 2, location: 'b.mp4', asset_type: 'video' }, { id: 3, location: 'c.png' }, image])
+  await nextTick()
+  assert.equal(director.prompt.value, '@视频1 @图片2 @图片1')
+  assert.deepEqual(director.references.value.map(item => item.id), [1, 2, 3])
+  props.references = chatReferences([toChatAsset(image), toChatAsset({ id: 4, location: 'd.png' })])
+  await nextTick()
+  assert.equal(director.prompt.value, '@视频1 @图片3 @图片1')
+})
+
+test('导演台复查时禁止退出，停止后恢复提示词且不再请求模型', async () => {
   const events = []
   const actions = []
   const started = Promise.withResolvers()
   let exposed
   let requests = 0
-  const director = loadSetup('../src/components/CanvasDirector.vue', {
-    ref, computed, nextTick: noop, onMounted: noop, onBeforeUnmount: noop,
-    defineProps: () => ({ canvasId: 1, node: { id: 'a' }, references: [] }),
+  const director = directorSetup({
     defineEmits: () => event => events.push(event), defineExpose: api => { exposed = api },
-    Dog: {}, Coffee: {}, CarFront: {}, Mountain: {}, Headphones: {}, Swords: {}, TrainFront: {}, Rocket: {},
-    document: {}, window: { location: { origin: 'http://localhost' } }, getComputedStyle: () => ({}),
-    generateUUID: () => '1', directorStorage: () => ({}),
     authFetch: async () => {
       requests++
       return Response.json({ reply: '已搭建', operations: [{ action: 'scene_write' }] })

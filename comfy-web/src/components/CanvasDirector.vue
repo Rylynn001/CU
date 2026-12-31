@@ -1,22 +1,26 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElButton, ElMessage } from 'element-plus'
-import { CarFront, Coffee, Dog, Headphones, LoaderCircle, Mountain, Play, Rocket, Sparkles, Square, Swords, TrainFront, X } from '@lucide/vue'
-import { PromptInputSubmit } from '@/components/ai-elements/prompt-input'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ElButton, ElConfigProvider, ElMessage } from 'element-plus'
+import { AtSign, CarFront, Coffee, Dog, FolderClosed, Headphones, LoaderCircle, Mountain, Play, Rocket, Sparkles, Square, Swords, TrainFront, X } from '@lucide/vue'
+import { PromptInputButton, PromptInputSubmit } from '@/components/ai-elements/prompt-input'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { authFetch } from '../api/apiService'
 import { directorStorage } from '../services/directorScene'
-import { getLanguageModels, type LanguageModel } from '../api/workflow'
+import { getLanguageModels, type ChatAsset, type LanguageModel } from '../api/workflow'
+import type { Asset } from '../composables/useAssetLibrary'
+import { chatReferences, remapMentions, toChatAsset } from '../services/chatDraft'
 import { generateUUID } from '../utils/uuid'
 import type { CanvasReference } from '../services/canvasGraph'
+import AssetPicker from './AssetPicker.vue'
 import MediaReferenceInput from './mediaReferenceInput.vue'
 
 const props = defineProps<{ canvasId: number; node: { id: string; label: string }; references: CanvasReference[] }>()
 const emit = defineEmits<{ close: []; captures: [files: File[]] }>()
 const frame = ref<HTMLIFrameElement>()
 const transcript = ref<HTMLElement>()
+const promptInput = ref<InstanceType<typeof MediaReferenceInput>>()
 const prompt = ref('')
 const sceneExamples = [
   {
@@ -63,7 +67,23 @@ const review = ref(true)
 const hasPreview = ref(false)
 const error = ref('')
 const messages = ref<{ role: 'user' | 'assistant'; text: string }[]>([])
-const references = computed(() => props.references.filter(item => item.url))
+const pickerOpen = ref(false)
+const libraryAssets = ref<ChatAsset[]>([])
+const references = computed(() => chatReferences(libraryAssets.value, props.references.filter(item => item.url)))
+
+// 画布新增素材时，保持提示词中的编号指向原来的资产。
+watch(references, (after, before) => {
+  if (prompt.value) prompt.value = remapMentions(prompt.value, before, after)
+})
+
+function addAssets(assets: Asset[]) {
+  for (const asset of assets) {
+    if (!libraryAssets.value.some(item => item.id === asset.id)) libraryAssets.value.push(toChatAsset(asset))
+  }
+  const items = assets.map(asset => references.value.find(item => item.id === asset.id)!)
+  void promptInput.value?.insert(items)
+}
+
 const theme = getComputedStyle(document.documentElement).colorScheme === 'light' ? 'light' : 'dark'
 const frameUrl = `/director/index.html?canvas=1&sync=1&theme=${theme}&instanceId=${encodeURIComponent(`canvas-${props.canvasId}-${props.node.id}`)}`
 const storage = directorStorage(props.canvasId, props.node.id, command)
@@ -425,11 +445,18 @@ onBeforeUnmount(() => {
           <label class="assistant-progress"><input v-model="review" type="checkbox" :disabled="busy" /> 将关键画面发给所选模型复查</label>
           <p v-if="error" class="assistant-error" role="alert">{{ error }}</p>
           <div v-if="modelError" class="assistant-error" role="status">{{ modelError }} <ElButton text size="small" @click="loadModels">刷新</ElButton></div>
-          <MediaReferenceInput v-model="prompt" :items="references" :show-references="false" :disabled="busy"
-            placeholder="描述布景或机位，输入 @ 引用画布素材" @keydown="onKeydown" />
+          <MediaReferenceInput ref="promptInput" v-model="prompt" :items="references" :show-references="false" :disabled="busy"
+            placeholder="描述布景或机位，输入 @ 引用素材" @keydown="onKeydown" />
           <div class="ai-elements assistant-toolbar">
+            <PromptInputButton aria-label="引入参考资产" title="从资产库选择" :disabled="busy" @click="pickerOpen = true">
+              <FolderClosed :size="16" aria-hidden="true" />
+            </PromptInputButton>
+            <PromptInputButton aria-label="引用素材" title="引用素材" :disabled="busy" @mousedown.prevent
+              @click="references.length ? promptInput?.openPicker() : pickerOpen = true">
+              <AtSign :size="16" aria-hidden="true" />
+            </PromptInputButton>
             <Select v-model="modelId" :disabled="busy || !models.length">
-              <SelectTrigger class="min-w-0 max-w-40 border-0 bg-transparent shadow-none" aria-label="场景生成模型">
+              <SelectTrigger class="mr-auto min-w-0 max-w-40 border-0 bg-transparent shadow-none" aria-label="场景生成模型">
                 <SelectValue class="truncate" placeholder="选择语言模型" />
               </SelectTrigger>
               <SelectContent class="ai-elements z-[10000]">
@@ -442,6 +469,9 @@ onBeforeUnmount(() => {
       </aside>
     </div>
   </Teleport>
+  <ElConfigProvider :z-index="10000">
+    <AssetPicker v-model:visible="pickerOpen" :max-select="10" allow-video @select="addAssets" />
+  </ElConfigProvider>
   <Dialog :open="busy">
     <DialogContent class="ai-elements director-generation justify-items-center text-center" :show-close-button="false"
       @escape-key-down.prevent @interact-outside.prevent>
@@ -478,6 +508,8 @@ onBeforeUnmount(() => {
 .assistant-progress { font-size: 12px; color: var(--color-muted); }
 .assistant-composer { display: grid; gap: 8px; padding: 10px 12px 12px; accent-color: var(--color-white); }
 .assistant-composer :deep(.mention-textarea) { background: var(--color-gray-deep); }
+.assistant-composer :deep(.reference-picker) { background: var(--color-gray-light); overflow-wrap: anywhere; }
+.assistant-composer :deep(.reference-picker button:is(.active, :hover)) { background: var(--color-gray-pale); }
 .assistant-composer :deep(.el-textarea__inner) { background: transparent !important; padding: 12px 14px; font-size: 13px; }
 .assistant-composer :deep(.el-textarea__inner:focus) { border-color: var(--color-border-strong) !important; }
 .assistant-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px; color: var(--color-muted); }

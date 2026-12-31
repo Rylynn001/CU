@@ -32,7 +32,7 @@ function openPicker() {
   query.value = ''
   activeIndex.value = 0
 }
-defineExpose({ openPicker })
+defineExpose({ openPicker, insert })
 function update(value: string) {
   emit('update:modelValue', value)
   const textarea = input.value?.textarea
@@ -42,12 +42,12 @@ function update(value: string) {
   query.value = match?.[1] ?? ''
   activeIndex.value = 0
 }
-async function insert(item: CanvasReference, fromPicker = false) {
-  if (props.disabled || !item.url) return
+async function insert(items: CanvasReference[], fromPicker = false) {
+  if (props.disabled || !items.length) return
   const textarea = input.value?.textarea
   const from = fromPicker ? start.value : textarea?.selectionStart ?? props.modelValue.length
   const to = (fromPicker ? textarea?.selectionStart : textarea?.selectionEnd) ?? props.modelValue.length
-  const text = `${item.mention} `
+  const text = items.map(item => item.mention).join(' ') + ' '
   emit('update:modelValue', props.modelValue.slice(0, from) + text + props.modelValue.slice(to))
   close()
   await nextTick()
@@ -62,7 +62,7 @@ function keydown(event: KeyboardEvent) {
     switch (event.key) {
       case 'ArrowDown': activeIndex.value = (activeIndex.value + 1) % matches.value.length; break
       case 'ArrowUp': activeIndex.value = (activeIndex.value - 1 + matches.value.length) % matches.value.length; break
-      case 'Enter': void insert(matches.value[activeIndex.value]!, true); break
+      case 'Enter': void insert([matches.value[activeIndex.value]!], true); break
       case 'Escape': close(); break
     }
     return
@@ -75,7 +75,7 @@ function keydown(event: KeyboardEvent) {
   <div class="reference-input">
     <div v-if="showReferences && items.length" class="reference-strip" aria-label="参考素材">
       <button v-for="item in items" :key="item.id" type="button" class="reference-item" :disabled="disabled || !item.url"
-        :title="`${item.label} · ${item.mention}`" :aria-label="`引用${item.label} ${item.mention}`" @mousedown.prevent @click="insert(item)">
+        :title="`${item.label} · ${item.mention}`" :aria-label="`引用${item.label} ${item.mention}`" @mousedown.prevent @click="insert([item])">
         <video v-if="item.type === 'video'" :src="item.url || undefined" muted playsinline preload="metadata" />
         <img v-else :src="item.url || undefined" :alt="item.label" draggable="false" />
         <span>{{ item.mention }}</span><small>{{ item.label }}</small>
@@ -86,7 +86,7 @@ function keydown(event: KeyboardEvent) {
         :aria-label="ariaLabel || '生成提示词'" @update:model-value="update" @keydown="keydown" @blur="close" />
       <div v-if="open" class="reference-picker" role="listbox" aria-label="选择引用素材">
         <button v-for="(item, index) in matches" :key="item.id" type="button" role="option" :aria-selected="activeIndex === index"
-          :class="{ active: activeIndex === index }" @mousedown.prevent @click="insert(item, true)">
+          :class="{ active: activeIndex === index }" @mousedown.prevent @click="insert([item], true)">
           <video v-if="item.type === 'video'" :src="item.url" muted playsinline preload="metadata" />
           <img v-else :src="item.url" :alt="item.label" />
           <span>{{ item.mention }} · {{ item.label }}</span>
