@@ -180,9 +180,15 @@ async function submit() {
     return result
   }
 
+  let generatedCameraId: string | undefined
   async function apply(revision: string, result: SceneResult) {
     signal.throwIfAborted()
-    const receipt = await command('scene_control', { revision, operations: result.operations }) as { revision: string; animated: boolean }
+    const receipt = await command('scene_control', { revision, operations: result.operations }) as {
+      revision: string; animated: boolean; generatedCameraId?: string
+    }
+    if (receipt.generatedCameraId || result.operations.some(op => op.action === 'camera')) {
+      generatedCameraId = receipt.generatedCameraId
+    }
     hasPreview.value = receipt.animated
     return receipt.revision
   }
@@ -233,6 +239,14 @@ async function submit() {
         if (signal.aborted) return
         reportFailure(err)
         reply += '\n已保留生成结果。复查未完成，' + (err instanceof Error ? err.message : '请检查模型是否支持图片。')
+      }
+    }
+    if (generatedCameraId && !signal.aborted) {
+      progress.value = '正在精简相机轨迹…'
+      try {
+        await command('scene_simplify_camera', { revision, cameraId: generatedCameraId })
+      } catch {
+        reply += '\n相机轨迹未能精简，已保留原始运镜。'
       }
     }
     messages.value.push({ role: 'assistant', text: reply })

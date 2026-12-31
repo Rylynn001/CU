@@ -16,7 +16,7 @@ from typing import Annotated, Optional, Dict, Any, List, Literal
 
 from api.auth import get_current_user
 from agents.graph.workflow import create_conversation_workflow
-from openai import APITimeoutError, AsyncOpenAI
+from openai import APITimeoutError, AsyncOpenAI, DefaultAsyncHttpxClient
 from openai.types.chat import ChatCompletion
 from repositories.workflow_repo import WorkflowRepository
 from repositories import canvas_repo
@@ -35,7 +35,7 @@ router = APIRouter(prefix="/workflow", tags=["workflow"])
 logger = logging.getLogger(__name__)
 
 
-def _get_llm_client(model_id: int):
+def _get_llm_client(model_id: int, *, event_hooks=None):
     """按对话模型编号创建客户端，返回客户端、模型名和上下文容量。"""
     model_info = get_language_model_info(model_id)
     if not model_info:
@@ -43,7 +43,8 @@ def _get_llm_client(model_id: int):
     provider_config = get_provider_config_by_rfid(model_info['rfid'])
     if not provider_config:
         raise HTTPException(status_code=500, detail="未找到语言模型的服务配置")
-    client = AsyncOpenAI(api_key=provider_config['api_key'], base_url=provider_config['base_url'])
+    http = DefaultAsyncHttpxClient(event_hooks=event_hooks) if event_hooks else None
+    client = AsyncOpenAI(api_key=provider_config['api_key'], base_url=provider_config['base_url'], http_client=http)
     return client, model_info['name'], model_info.get('context_window')
 
 
@@ -174,7 +175,7 @@ T 提供 Three.js 的 Vector2 Vector3 Vector4 Color Matrix4 Group Mesh LatheGeom
 """
 
 
-def _director_error(message: str, *secrets: str) -> str:
+def _director_error(message: str, *secrets: str, limit: int = 300) -> str:
     """只保留单行错误摘要，过滤凭证、图片和编辑失败时回显的脚本。"""
     if '需要精确匹配唯一的原文：' in message:
         return '需要精确匹配唯一的原文'
@@ -182,7 +183,28 @@ def _director_error(message: str, *secrets: str) -> str:
         if isinstance(secret, str) and secret:
             message = message.replace(secret, '[已隐藏]')
     message = re.sub(r'(?i)bearer\s+\S+|sk-[\w-]+|api[_-]?key\s*[:=]\s*\S+|data:image/\S+|https?://\S+', '[已隐藏]', message)
-    return ' '.join(message.split())[:300]
+    message = ' '.join(message.split())
+    return message[:limit] + ('…[已截断]' if len(message) > limit else '')
+
+
+def _director_provider_error(body, *secrets: str) -> str:
+    """保留厂商的错误结构和追踪编号，过滤可能回显的请求数据。"""
+    hidden = {'authorization', 'api_key', 'api-key', 'apikey', 'x-api-key', 'token', 'access_token', 'headers',
+              'request', 'input', 'prompt', 'messages', 'content', 'program', 'source', 'choices', 'image_url', 'previews'}
+
+    def redact(value):
+        if isinstance(value, dict):
+            return {k: '[已隐藏]' if k.lower() in hidden else redact(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [redact(v) for v in value]
+        if isinstance(value, str):
+            return _director_error(value, *secrets, limit=4096)
+        return value
+
+    if isinstance(body, str):
+        return _director_error(body, *secrets, limit=4096)
+    text = json.dumps(redact(body), ensure_ascii=False)
+    return text[:4096] + ('…[已截断]' if len(text) > 4096 else '')
 
 
 class DirectorSceneError(BaseModel):
@@ -244,26 +266,73 @@ async def _generate_director_scene(request: DirectorSceneRequest, user: dict, ta
         content.append({'type': 'text', 'text': '以下是刚渲染的相机画面，按时间排序。请复查，勿重建。'})
         content.extend({'type': 'image_url', 'image_url': {'url': url}} for url in request.previews)
     messages = [{'role': 'system', 'content': _DIRECTOR_PROMPT}, {'role': 'user', 'content': content}]
-    client, model, _ = _get_llm_client(request.model_id)
-    secrets = (getattr(client, 'api_key', None), request.message, context, _DIRECTOR_PROMPT)
+
+    # SDK 会在业务代码收到异常前自动重试，逐次记录实际的 HTTP 请求。
+    async def log_request(req: httpx.Request):
+        nonlocal sent, status, upstream_id
+        sent = time.perf_counter()
+        status = upstream_id = None
+        logger.info('%s 发出请求 %s 主机=%s 重试次数=%s 请求字节=%s',
+                    call, req.method, req.url.host, req.headers.get('x-stainless-retry-count', '0'),
+                    req.headers.get('content-length'))
+
+    async def log_response(res: httpx.Response):
+        nonlocal status, upstream_id
+        status = res.status_code
+        upstream_id = res.headers.get('x-request-id') or res.headers.get('request-id') or res.headers.get('x-trace-id')
+        logger.info('%s 收到响应 status=%s 响应头耗时=%.0fms 上游请求=%s server=%s content-type=%s date=%s',
+                    call, status, (time.perf_counter() - sent) * 1000, upstream_id,
+                    res.headers.get('server'), res.headers.get('content-type'), res.headers.get('date'))
+        if res.is_error:
+            try:
+                await res.aread()
+            except httpx.HTTPError as error:
+                logger.error('%s status=%s 上游请求=%s 读取厂商错误正文失败 类型=%s 原因=%s', call, status,
+                             upstream_id, type(error).__name__, _director_error(str(error), *secrets))
+                raise
+            try:
+                body = res.json()
+            except ValueError:
+                body = res.text
+            logger.error('%s status=%s 上游请求=%s 厂商错误=%s', call, status, upstream_id,
+                         _director_provider_error(body, *secrets))
+
+    def stream_stats():
+        now = time.perf_counter()
+        idle = f'{(now - last_chunk) * 1000:.0f}ms' if last_chunk is not None else '未收到分片'
+        gap = f'{max_gap * 1000:.0f}ms' if chunks >= 2 else '不足两个分片'
+        return (f'本次请求耗时={(now - sent) * 1000:.0f}ms 分片数={chunks} 已收字数={chars} '
+                f'距上次分片={idle} 最长分片间隔={gap}')
+
+    async def log_progress():
+        while True:
+            await asyncio.sleep(10)
+            logger.info('%s 接收中 上游请求=%s 已收字节=%d %s', call, upstream_id,
+                        stream.response.num_bytes_downloaded, stream_stats())
+
+    hooks = {'request': [log_request], 'response': [log_response]}
+    client, model, _ = _get_llm_client(request.model_id, event_hooks=hooks)
+    secrets = (getattr(client, 'api_key', None), request.message, context, request.context.get('program'), _DIRECTOR_PROMPT)
+    options = dict(stream=True, response_format={'type': 'json_object'}, stream_options={'include_usage': True}, timeout=420)
     async with client:
         for attempt in range(2):
             call = f'{tag} model={model} 第{attempt + 1}/2次'
-            started = time.perf_counter()
-            logger.info('%s 请求模型', call)
-            upstream_id = None
+            started = sent = time.perf_counter()
+            logger.info('%s 请求模型 /chat/completions stream=%s response_format=%s include_usage=%s timeout=%ss 最大重试=%d',
+                        call, options['stream'], options['response_format']['type'], options['stream_options']['include_usage'],
+                        options['timeout'], client.max_retries)
+            status = upstream_id = None
+            last_chunk = progress = None
+            chunks = chars = 0
+            max_gap = 0
             upstream = None
             finish_reason = None
             refused = False
             usage = {}
             try:
-                stream = await client.chat.completions.create(
-                    model=model, messages=messages, response_format={'type': 'json_object'}, timeout=420,
-                    stream=True, stream_options={'include_usage': True},
-                )
+                stream = await client.chat.completions.create(model=model, messages=messages, **options)
                 async with stream:
                     headers = stream.response.headers
-                    upstream_id = headers.get('x-request-id')
                     if 'application/json' in headers.get('content-type', '').lower():
                         # 兼容忽略流式参数、直接返回完整结果的供应商。
                         response = ChatCompletion.construct(**json.loads(await stream.response.aread()))
@@ -272,10 +341,19 @@ async def _generate_director_scene(request: DirectorSceneRequest, user: dict, ta
                         finish_reason = getattr(choice, 'finish_reason', None)
                         refused = choice and getattr(choice.message, 'refusal', None)
                         upstream = getattr(response, 'error', None)
+                        if upstream:
+                            logger.error('%s status=%s 上游请求=%s 厂商错误=%s', call, status, upstream_id,
+                                         _director_provider_error(upstream, *secrets))
                         usage = read_model_usage(response, model) or {}
                     else:
                         parts = []
+                        progress = asyncio.create_task(log_progress())
                         async for chunk in stream:
+                            now = time.perf_counter()
+                            if last_chunk is not None:
+                                max_gap = max(max_gap, now - last_chunk)
+                            last_chunk = now
+                            chunks += 1
                             if chunk.usage:
                                 usage = read_model_usage(chunk, model) or {}
                             if not chunk.choices:
@@ -289,23 +367,38 @@ async def _generate_director_scene(request: DirectorSceneRequest, user: dict, ta
                             if not delta.content:
                                 continue
                             if not parts:
-                                logger.info('%s 首段响应 耗时=%.0fms 上游请求=%s', call,
-                                            (time.perf_counter() - started) * 1000, upstream_id)
+                                logger.info('%s 首段响应 耗时=%.0fms 本次请求耗时=%.0fms 上游请求=%s', call,
+                                            (now - started) * 1000, (now - sent) * 1000, upstream_id)
                             parts.append(delta.content)
+                            chars += len(delta.content)
                         raw = ''.join(parts)
+                        logger.info('%s 流式结束 上游请求=%s %s', call, upstream_id, stream_stats())
             except Exception as error:
                 body = getattr(error, 'body', None)
-                reason = str(body.get('message') or '上游未提供错误说明') if isinstance(body, dict) else str(error)
+                # HTTP 错误已由响应钩子记录。流中错误由 SDK 从成功响应中解析出来。
+                if body is not None and status == 200:
+                    logger.error('%s 流中报错 status=%s 上游请求=%s 厂商错误=%s', call, status, upstream_id,
+                                 _director_provider_error(body, *secrets))
+                if isinstance(body, dict) and isinstance(body.get('message'), str):
+                    reason = _director_error(body['message'], *secrets)
+                elif body is not None:
+                    reason = '详见厂商错误'
+                else:
+                    cause = error.__cause__ or error
+                    reason = _director_error(f'{type(cause).__name__}: {cause}', *secrets)
                 logger.error(
-                    '%s 模型请求失败 耗时=%.0fms 类型=%s status=%s code=%r 上游请求=%r 原因=%s\n%s',
+                    '%s 模型请求失败 耗时=%.0fms 类型=%s status=%s code=%r 上游请求=%r %s 原因=%s\n%s',
                     call, (time.perf_counter() - started) * 1000, type(error).__name__,
-                    getattr(error, 'status_code', None), getattr(error, 'code', None),
-                    getattr(error, 'request_id', None) or upstream_id, _director_error(reason, *secrets),
+                    status, getattr(error, 'code', None), upstream_id, stream_stats(), reason,
                     ''.join(traceback.format_tb(error.__traceback__, limit=-5)),
                 )
                 if getattr(error, 'status_code', None) == 504 or isinstance(error, (APITimeoutError, httpx.TimeoutException)):
                     raise HTTPException(status_code=502, detail='模型服务响应超时，请稍后重试或切换模型') from error
                 raise HTTPException(status_code=502, detail='模型请求失败，请检查模型配置。引用图片或视频时需选支持视觉输入的模型') from error
+            finally:
+                if progress is not None:
+                    progress.cancel()
+                    await asyncio.gather(progress, return_exceptions=True)
             logger.info('%s 模型返回 耗时=%.0fms 上游请求=%s 结束原因=%s 返回字数=%d 输入token=%s 输出token=%s',
                         call, (time.perf_counter() - started) * 1000, upstream_id,
                         finish_reason, len(raw or ''), usage.get('input_tokens'), usage.get('output_tokens'))

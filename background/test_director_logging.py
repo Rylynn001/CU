@@ -1,13 +1,14 @@
 """模拟导演台的模型与浏览器请求，不调用外部服务。"""
 import json
 import unittest
+from functools import partial
 from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 
 from api import workflow
 
@@ -23,7 +24,7 @@ class DirectorLoggingTest(unittest.TestCase):
         self.payload = dict(request_id=str(uuid4()), canvas_id=71, model_id=4, message='私密需求',
                             context=dict(assets=[], objects=[], cameras=[], program='私密脚本'))
 
-    def generate(self, *responses):
+    def generate(self, *responses, retries=0):
         pending = list(responses)
 
         def handle(request):
@@ -34,8 +35,11 @@ class DirectorLoggingTest(unittest.TestCase):
             return pending.pop(0)
 
         transport = httpx.MockTransport(handle)
-        model = AsyncOpenAI(api_key='secret-key', http_client=httpx.AsyncClient(transport=transport), max_retries=0)
-        with patch.object(workflow, '_get_llm_client', return_value=(model, 'test-model', 100)), \
+        provider = dict(api_key='secret-key', base_url='https://provider.test/v1')
+        with patch.object(workflow, 'get_language_model_info', return_value=dict(name='test-model', rfid=1)), \
+                patch.object(workflow, 'get_provider_config_by_rfid', return_value=provider), \
+                patch.object(workflow, 'DefaultAsyncHttpxClient', partial(DefaultAsyncHttpxClient, transport=transport)), \
+                patch.object(workflow, 'AsyncOpenAI', partial(AsyncOpenAI, max_retries=retries)), \
                 self.assertLogs(workflow.logger, 'INFO') as logs:
             response = self.client.post('/workflow/director/scene', json=self.payload)
         self.assertFalse(pending)
@@ -76,11 +80,26 @@ class DirectorLoggingTest(unittest.TestCase):
     def test_stream_error_after_partial_content(self):
         response, logs = self.generate(self.stream(
             {'choices': [{'index': 0, 'delta': {'content': '{"reply":"私密脚本'}}]},
-            {'error': {'message': '流式传输中断 secret-key'}},
+            {'error': {'message': '流式传输中断 secret-key', 'type': 'relay_error',
+                       'code': 'upstream_stream_error', 'request_id': 'internal-123',
+                       'details': {'reason': 'connection reset', 'prompt': '私密需求'}}},
         ))
         self.assertEqual(response.status_code, 502)
-        self.assertIn('流式传输中断', logs)
+        for value in ('流式传输中断', 'relay_error', 'upstream_stream_error', 'internal-123',
+                      'connection reset', 'status=200', 'provider-42', '分片数=1', '距上次分片=',
+                      '最长分片间隔=', '已收字数=14', '厂商错误='):
+            self.assertIn(value, logs)
         self.assertNotIn('校验通过', logs)
+        self.assertNotIn('connection reset', response.text)
+
+    def test_gateway_error_before_successful_retry(self):
+        timeout = httpx.Response(504, text='<h1>504 Gateway Time-out</h1> nginx/1.20.1',
+                                 headers={'server': 'nginx', 'x-request-id': 'gateway-1', 'retry-after-ms': '1'})
+        response, logs = self.generate(timeout, self.completion([]), retries=1)
+        self.assertEqual(response.status_code, 200)
+        for value in ('主机=provider.test', '重试次数=0', '重试次数=1', 'status=504', 'gateway-1', 'nginx/1.20.1',
+                      'status=200', '响应头耗时=', 'stream=True', 'timeout=420'):
+            self.assertIn(value, logs)
 
     def test_gateway_timeout(self):
         response, logs = self.generate(httpx.Response(504, text='Gateway Time-out'))
@@ -100,6 +119,8 @@ class DirectorLoggingTest(unittest.TestCase):
         self.assertIn('超时', response.json()['detail'])
         self.assertIn('首段响应 耗时=', logs)
         self.assertIn('ReadTimeout', logs)
+        self.assertIn('距上次分片=', logs)
+        self.assertNotIn('厂商错误=', logs)
         self.assertNotIn('校验通过', logs)
 
     def test_invalid_response_then_success(self):
@@ -121,18 +142,30 @@ class DirectorLoggingTest(unittest.TestCase):
 
     def test_provider_error(self):
         self.payload['previews'] = ['data:image/jpeg;base64,QUJD']
-        error = dict(message='不支持图片 secret-key 私密需求 data:image/jpeg;base64,QUJD', code='no_vision')
+        error = dict(message='不支持图片 secret-key 私密需求 data:image/jpeg;base64,QUJD', code='no_vision',
+                     details={'program': '私密脚本', 'api_key': 'never-log', 'messages': ['never-log']})
         response, logs = self.generate(httpx.Response(400, json={'error': error}, headers={'x-request-id': 'provider-42'}))
         self.assertEqual(response.status_code, 502)
         for value in ('导演台复查', 'status=400', 'no_vision', 'provider-42', '不支持图片'):
             self.assertIn(value, logs)
+        self.assertNotIn('never-log', logs)
 
     def test_error_inside_success_response(self):
-        error = httpx.Response(200, json={'error': {'message': '模型不可用 secret-key 私密需求'}})
+        error = httpx.Response(200, json={'error': {'message': '模型不可用 secret-key 私密需求', 'code': 'model_down'}})
         response, logs = self.generate(error, self.completion([]))
         self.assertEqual(response.status_code, 200)
         self.assertIn('模型不可用', logs)
+        self.assertIn('model_down', logs)
         self.assertIn('准备重试', logs)
+
+    def test_gateway_error_without_message(self):
+        error = {'error': {'type': 'bad_request', 'messages': ['never-log'], 'api_key': 'never-log',
+                           'details': '错误详情' * 1100}}
+        response, logs = self.generate(httpx.Response(400, json=error))
+        self.assertEqual(response.status_code, 502)
+        self.assertIn('bad_request', logs)
+        self.assertIn('[已截断]', logs)
+        self.assertNotIn('never-log', logs)
 
     def test_browser_error(self):
         payload = dict(request_id=self.payload['request_id'], canvas_id=71, stage='应用修正',
